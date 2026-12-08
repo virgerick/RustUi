@@ -1,7 +1,7 @@
 # RustUi — Documento de Requerimientos
 
 > Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
-> Estado: **v0.5** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 implementada · Fase 1 en curso
+> Estado: **v0.6** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
 
 ---
 
@@ -358,6 +358,32 @@ Pendiente de animaciones:
 - **Texto**: se mueve, pero no cambia el ajuste de línea durante la animación.
 - **Fantasmas**: se pintan encima de sus hermanos.
 - **RF-A06 `matched_geometry_effect`**.
+
+### Fase 2, segunda parte (navegación y modales)
+
+- **RF-N01 `NavigationStack`**:
+  - `NavigationStack::new(path, raíz, destino)` con un `NavigationPath<R>` tipado (`push`, `pop`, `pop_to_root`, `set`). El destino se da como closure `R -> View`, en lugar de `navigation_destination`.
+  - Barra con título (`.navigation_title`) y botón "‹ anterior". `NavigationLink` es una fila con chevron. Alt+← vuelve atrás.
+  - Las pantallas tapadas siguen vivas y conservan su estado, pero quedan ocultas: no se pintan, no reciben clics ni foco y no aparecen en la accesibilidad.
+  - Empujar y volver se animan.
+- **RF-N04 `.sheet(presented, contenido)` y `.alert(presented, Alert)`**:
+  - Son capas que cubren toda la ventana, con un fondo oscurecido que bloquea lo de abajo. Tocar el fondo cierra la hoja; la alerta no se cierra así.
+  - Escape cierra la capa de arriba, y mientras está abierta Tab solo recorre sus controles.
+  - Botones con papel `Cancel` o `Destructive`; el destructivo va en rojo, con `.tint(Color)` en `Button`.
+  - Se exponen como diálogo modal con título. Si la vista que presenta desaparece, la capa se cierra.
+- **Núcleo**:
+  - `Widget::hidden`.
+  - Las teclas suben del nodo con foco a sus ancestros; sin foco, van a la capa modal.
+  - `on_cleanup` en el runtime reactivo.
+  - `Button::new` acepta texto dinámico.
+- **Bugs encontrados con la app real**: el foco quedaba en un control oculto, y AccessKit hacía panic porque el foco apuntaba a un nodo que no estaba en el árbol. Además, la barra se reconstruía con cada cambio de título y el botón Atrás cambiaba de identidad, así que a veces la acción de accesibilidad se perdía. Están corregidos, con pruebas.
+- **Ejemplo `navegacion`**: recorrido completo en la ventana real vía AT-SPI (lista, detalle, favorita, atrás, hoja y alerta), con capturas.
+
+Pendiente de navegación:
+- `NavigationSplitView` (RF-N02), `TabView` (RF-N03), `.popover` y presentaciones con `Option<T>`.
+- Gesto de deslizar para volver.
+- Las teclas sin foco no llegan a la navegación: Alt+← requiere que algo dentro de la pila tenga el foco.
+- Las hojas no se adaptan a pantallas pequeñas.
 
 ## 9. Criterios de aceptación del MVP
 - [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.

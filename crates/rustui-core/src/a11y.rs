@@ -66,10 +66,12 @@ impl Ui {
         window.set_children(children);
         nodes.push((root.to_a11y(), window));
 
+        // El foco debe ser un nodo del árbol enviado (no uno oculto o no accesible).
         let focus = self
             .focused
-            .filter(|&f| self.tree.contains(f))
-            .map_or(root.to_a11y(), NodeId::to_a11y);
+            .map(NodeId::to_a11y)
+            .filter(|f| nodes.iter().any(|(id, _)| id == f))
+            .unwrap_or(root.to_a11y());
         let mut tree = TreeInfo::new(root.to_a11y());
         tree.toolkit_name = Some("RustUi".into());
         tree.toolkit_version = Some(env!("CARGO_PKG_VERSION").into());
@@ -95,6 +97,9 @@ impl Ui {
         let Some(widget) = node.widget.as_deref() else {
             return;
         };
+        if widget.hidden() {
+            return;
+        }
         // Los modificadores acumulan sobrescrituras para el siguiente nodo accesible.
         let merged;
         let pending = match widget.a11y_override() {
@@ -134,6 +139,13 @@ impl Ui {
             a.add_action(Action::Focus);
         }
 
+        // Un diálogo se anuncia con su primer texto (el título).
+        if role == Role::Dialog
+            && a.label().is_none()
+            && let Some(title) = self.first_text(id)
+        {
+            a.set_label(title);
+        }
         if label_from_contents(role) {
             if a.label().is_none() {
                 let text = self.descendant_text(id);
@@ -163,6 +175,19 @@ impl Ui {
         }
         nodes.push((id.to_a11y(), a));
         parent_children.push(id.to_a11y());
+    }
+
+    fn first_text(&self, id: NodeId) -> Option<String> {
+        let mut stack = vec![id];
+        while let Some(n) = stack.pop() {
+            if let Some(t) = self.widget::<TextWidget>(n)
+                && !t.text().is_empty()
+            {
+                return Some(t.text().to_owned());
+            }
+            stack.extend(self.tree.node(n).children.iter().rev());
+        }
+        None
     }
 
     /// Texto visible de los descendientes, unido con espacios.

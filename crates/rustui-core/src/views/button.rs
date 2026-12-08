@@ -26,15 +26,17 @@ pub struct Button<L> {
     label: L,
     action: Rc<dyn Fn()>,
     style: ButtonStyle,
+    tint: Option<Color>,
 }
 
 impl Button<Text> {
     /// Botón con una etiqueta de texto.
-    pub fn new(title: impl Into<String>, action: impl Fn() + 'static) -> Self {
+    pub fn new(title: impl crate::views::text::IntoText, action: impl Fn() + 'static) -> Self {
         Self {
-            label: Text::new(title.into()),
+            label: Text::new(title),
             action: Rc::new(action),
             style: ButtonStyle::default(),
+            tint: None,
         }
     }
 }
@@ -46,11 +48,18 @@ impl<L: View> Button<L> {
             label,
             action: Rc::new(action),
             style: ButtonStyle::default(),
+            tint: None,
         }
     }
 
     pub fn style(mut self, style: ButtonStyle) -> Self {
         self.style = style;
+        self
+    }
+
+    /// Color en lugar del de acento (p. ej. `Color::RED` para acciones destructivas).
+    pub fn tint(mut self, color: Color) -> Self {
+        self.tint = Some(color);
         self
     }
 }
@@ -59,7 +68,7 @@ impl<L: View> View for Button<L> {
     fn build(self, cx: &mut BuildCx) -> NodeId {
         let fg = match self.style {
             ButtonStyle::Prominent => Color::ON_ACCENT,
-            ButtonStyle::Bordered | ButtonStyle::Plain => Color::ACCENT,
+            ButtonStyle::Bordered | ButtonStyle::Plain => self.tint.unwrap_or(Color::ACCENT),
         };
         let label = self.label;
         let child = cx.with_env(
@@ -79,6 +88,7 @@ impl<L: View> View for Button<L> {
                 action: self.action,
                 style: self.style,
                 padding,
+                tint: self.tint,
             },
             vec![child],
         )
@@ -89,6 +99,7 @@ struct ButtonWidget {
     action: Rc<dyn Fn()>,
     style: ButtonStyle,
     padding: Insets,
+    tint: Option<Color>,
 }
 
 impl Widget for ButtonWidget {
@@ -119,7 +130,7 @@ impl Widget for ButtonWidget {
         let theme = cx.theme;
         let dark = theme.scheme == ColorScheme::Dark;
         let base: Option<peniko::Color> = match self.style {
-            ButtonStyle::Prominent => Some(theme.accent),
+            ButtonStyle::Prominent => Some(self.tint.map_or(theme.accent, |t| t.resolve(theme))),
             ButtonStyle::Bordered => Some(theme.fill),
             ButtonStyle::Plain => None,
         };

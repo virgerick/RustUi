@@ -1486,6 +1486,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "navegacion"
+version = "0.0.1"
+dependencies = [
+ "rustui",
+]
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

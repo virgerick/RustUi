@@ -144,6 +144,44 @@ pub trait ViewExt: View + Sized {
         OnTap::new(self, Rc::new(action))
     }
 
+    /// Presenta `content` en una hoja modal mientras `presented` sea `true`. Se cierra con
+    /// Escape, tocando el fondo o poniendo `presented` en `false`.
+    fn sheet<C: View>(
+        self,
+        presented: rustui_reactive::Signal<bool>,
+        content: impl Fn() -> C + 'static,
+    ) -> crate::views::presentation::Presenting<Self> {
+        crate::views::presentation::Presenting::new(
+            self,
+            presented,
+            crate::views::presentation::sheet_layer(presented, content),
+        )
+    }
+
+    /// Muestra una alerta mientras `presented` sea `true`.
+    fn alert(
+        self,
+        presented: rustui_reactive::Signal<bool>,
+        alert: crate::views::presentation::Alert,
+    ) -> crate::views::presentation::Presenting<Self> {
+        crate::views::presentation::Presenting::new(
+            self,
+            presented,
+            crate::views::presentation::alert_layer(presented, alert),
+        )
+    }
+
+    /// Título de la pantalla en la barra del [`crate::NavigationStack`] que la contiene.
+    fn navigation_title(
+        self,
+        title: impl Into<String>,
+    ) -> crate::views::navigation::NavigationTitle<Self> {
+        crate::views::navigation::NavigationTitle {
+            content: self,
+            title: title.into(),
+        }
+    }
+
     /// Anima los cambios de layout de esta vista y su contenido cuando cambia el estado.
     fn animation(self, animation: crate::animation::Animation) -> crate::animation::Animated<Self> {
         crate::animation::Animated {

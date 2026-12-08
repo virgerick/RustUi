@@ -37,6 +37,7 @@ struct ScopeSlot {
     signals: Vec<SignalId>,
     effects: Vec<EffectId>,
     children: Vec<Scope>,
+    cleanups: Vec<Box<dyn FnOnce()>>,
 }
 
 struct EffectSlot {
@@ -200,6 +201,9 @@ impl Scope {
         for child in slot.children {
             child.dispose();
         }
+        for f in slot.cleanups.into_iter().rev() {
+            f();
+        }
         for e in slot.effects {
             dispose_effect(e);
         }
@@ -224,6 +228,17 @@ impl Default for Scope {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Registra `f` para ejecutarse cuando se libere el scope actual (si no hay scope, nunca).
+pub fn on_cleanup(f: impl FnOnce() + 'static) {
+    RT.with(|rt| {
+        if let Some(owner) = rt.owner.get()
+            && let Some(Some(scope)) = rt.scopes.borrow_mut().get_mut(owner.0)
+        {
+            scope.cleanups.push(Box::new(f));
+        }
+    });
 }
 
 /// Scope activo en este momento, si lo hay.
@@ -551,6 +566,17 @@ mod tests {
         assert_eq!(runs.get(), 1);
         assert!(!inner_sig.is_alive());
         assert!(!outer.is_alive());
+    }
+
+    #[test]
+    fn cleanup_runs_on_dispose() {
+        let ran = Rc::new(Cell::new(false));
+        let scope = Scope::new_in(None);
+        let r = ran.clone();
+        scope.run(|| on_cleanup(move || r.set(true)));
+        assert!(!ran.get());
+        scope.dispose();
+        assert!(ran.get());
     }
 
     #[test]

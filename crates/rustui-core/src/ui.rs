@@ -11,6 +11,7 @@ use rustui_render::{Scene, TextSystem};
 use crate::env::Env;
 use crate::style::Theme;
 use crate::view::View;
+use crate::views::presentation::OverlayHost;
 use crate::widget::{
     BuildCx, CursorShape, EventCx, Key, KeyEvent, LayoutCx, Modifiers, NodeId, PaintCx,
     PointerEvent, PointerKind, Proposal, Tree, UpdateCx, UpdateQueue, Widget, align_in,
@@ -56,6 +57,7 @@ pub struct Ui {
     /// El foco llegó por teclado: se dibuja el anillo de foco.
     pub(crate) focus_visible: bool,
     pub(crate) animator: crate::animation::Animator,
+    overlays: OverlayHost,
 }
 
 impl Ui {
@@ -64,18 +66,21 @@ impl Ui {
         let mut tree = Tree::default();
         let updates = UpdateQueue::default();
         let scope = Scope::new_in(None);
+        // La raíz existe antes que el contenido para que `sheet`/`alert` puedan colgar
+        // sus capas de ella.
+        let window_root = tree.insert(Box::new(RootWidget { sizes: Vec::new() }), vec![]);
+        let overlays = OverlayHost::new(window_root);
+        let mut env = Env::default();
+        env.set(overlays.clone());
         let content_root = scope.run(|| {
             let mut cx = BuildCx {
                 tree: &mut tree,
-                env: Env::default(),
+                env,
                 updates: updates.clone(),
             };
             root.build(&mut cx)
         });
-        let window_root = tree.insert(
-            Box::new(RootWidget { sizes: Vec::new() }),
-            vec![content_root],
-        );
+        tree.node_mut(window_root).children = vec![content_root];
         Self {
             tree,
             text: TextSystem::default(),
@@ -94,6 +99,7 @@ impl Ui {
             focused: None,
             focus_visible: false,
             animator: Default::default(),
+            overlays,
         }
     }
 
@@ -198,6 +204,15 @@ impl Ui {
             }
             self.needs_layout = false;
             self.needs_paint = true;
+            // Un control que quedó oculto (p. ej. pantalla tapada) pierde el foco.
+            if let Some(f) = self.focused
+                && self
+                    .path_to(f)
+                    .iter()
+                    .any(|&n| self.widget_flag(n, |w| w.hidden()))
+            {
+                self.focused = None;
+            }
             if let Some(p) = self.pointer
                 && self.captured.is_none()
             {
@@ -234,6 +249,9 @@ impl Ui {
 
     fn paint_node(&mut self, id: NodeId, scene: &mut Scene, transform: Affine, clip: Rect) {
         let node = self.tree.node(id);
+        if node.widget.as_deref().is_some_and(|w| w.hidden()) {
+            return;
+        }
         let state = self.paint_state(id, node.rect);
         let rect = state.rect;
         // Culling: lo que queda fuera del área visible (p. ej. filas fuera de un scroll)
@@ -378,7 +396,7 @@ impl Ui {
     fn hit_test(&self, p: Point) -> Option<NodeId> {
         fn visit(ui: &Ui, id: NodeId, p: Point) -> Option<NodeId> {
             let node = ui.tree.node(id);
-            if !node.fragment && !node.rect.contains(p) {
+            if !node.fragment && !node.rect.contains(p) || ui.widget_flag(id, |w| w.hidden()) {
                 return None;
             }
             if ui.widget_flag(id, |w| w.claims_point(p)) {
@@ -455,6 +473,9 @@ impl Ui {
 
     fn focus_order(&self) -> Vec<NodeId> {
         fn visit(ui: &Ui, id: NodeId, out: &mut Vec<NodeId>) {
+            if ui.widget_flag(id, |w| w.hidden()) {
+                return;
+            }
             if ui.widget_flag(id, |w| w.focusable()) {
                 out.push(id);
             }
@@ -463,7 +484,9 @@ impl Ui {
             }
         }
         let mut out = Vec::new();
-        visit(self, self.window_root, &mut out);
+        // Con un modal abierto, el foco queda atrapado en él.
+        let start = self.overlays.top().map_or(self.window_root, |l| l.node);
+        visit(self, start, &mut out);
         out
     }
 
@@ -543,14 +566,26 @@ impl Ui {
             self.move_focus(event.modifiers.shift);
             return;
         }
-        let Some(focused) = self.focused else { return };
-        let handled = self.dispatch(focused, |w, cx| w.on_key(cx, &event));
-        if handled {
-            return;
+        // La tecla va al nodo con foco y sube por sus ancestros hasta que alguien la
+        // maneja. Sin foco, va a la capa modal de arriba (si hay).
+        let target = self.focused.or(self.overlays.top().map(|l| l.node));
+        if let Some(target) = target {
+            for id in self.path_to(target).into_iter().rev() {
+                if self.dispatch(id, |w, cx| w.on_key(cx, &event)) {
+                    return;
+                }
+            }
         }
         match event.key {
-            Key::Enter | Key::Space => self.run_tap(focused),
-            Key::Escape => self.set_focus(None),
+            Key::Enter | Key::Space => {
+                if let Some(f) = self.focused {
+                    self.run_tap(f);
+                }
+            }
+            Key::Escape => match self.overlays.top() {
+                Some(layer) => batch(|| (layer.dismiss)()),
+                None => self.set_focus(None),
+            },
             _ => {}
         }
     }

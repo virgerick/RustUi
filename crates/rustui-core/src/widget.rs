@@ -289,6 +289,12 @@ pub trait Widget: Any {
         false
     }
 
+    /// El nodo (y su subárbol) está oculto: no se pinta, no recibe eventos, no entra en el
+    /// orden de foco ni en la accesibilidad (p. ej. pantallas tapadas de una navegación).
+    fn hidden(&self) -> bool {
+        false
+    }
+
     /// Animación implícita que este nodo aplica a su subárbol (`.animation`).
     fn animation(&self) -> Option<crate::animation::Animation> {
         None

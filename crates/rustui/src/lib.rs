@@ -76,11 +76,13 @@ impl Default for App {
 pub mod prelude {
     pub use crate::App;
     pub use rustui_core::{
-        Alignment, Animation, AnyView, Button, ButtonStyle, Capsule, Circle, Color, Divider, Edge,
-        Font, ForEach, HStack, HorizontalAlignment, Insets, LazyVStack, Rectangle,
-        RoundedRectangle, ScrollView, Slider, Spacer, Text, TextField, Toggle, ToggleStyle,
-        Transition, VStack, VerticalAlignment, View, ViewExt, ZStack, dyn_view, when,
-        with_animation,
+        Alert, Alignment, Animation, AnyView, Button, ButtonRole, ButtonStyle, Capsule, Circle,
+        Color, Divider, Edge, Font, ForEach, HStack, HorizontalAlignment, Insets, LazyVStack,
+        NavigationLink, NavigationPath, NavigationStack, Rectangle, RoundedRectangle, ScrollView,
+        Slider, Spacer, Text, TextField, Toggle, ToggleStyle, Transition, VStack,
+        VerticalAlignment, View, ViewExt, ZStack, dyn_view, when, with_animation,
     };
-    pub use rustui_reactive::{Binding, Memo, Signal, batch, effect, memo, state, untrack};
+    pub use rustui_reactive::{
+        Binding, Memo, Signal, batch, effect, memo, on_cleanup, state, untrack,
+    };
 }
