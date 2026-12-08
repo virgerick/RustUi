@@ -710,6 +710,27 @@ impl<'a> LayoutCx<'a> {
         self.with_child(i, |w, cx| w.measure(cx, proposal))
     }
 
+    /// El hijo `i` es un widget de tipo `W`.
+    pub(crate) fn child_is<W: Widget>(&self, i: usize) -> bool {
+        self.tree
+            .node(self.children[i])
+            .widget
+            .as_deref()
+            .is_some_and(|w| (w as &dyn Any).is::<W>())
+    }
+
+    /// Da acceso al contexto de layout del hijo `i` (para contenedores que distribuyen
+    /// a sus nietos, como `Grid` con sus `GridRow`).
+    pub(crate) fn with_child_cx<R>(&mut self, i: usize, f: impl FnOnce(&mut LayoutCx) -> R) -> R {
+        self.with_child(i, |_, cx| f(cx))
+    }
+
+    /// Fija el rectángulo del hijo `i` sin llamar a su `place`.
+    pub(crate) fn set_child_rect(&mut self, i: usize, rect: Rect) {
+        let id = self.children[i];
+        self.tree.node_mut(id).rect = rect;
+    }
+
     pub fn place_child(&mut self, i: usize, rect: Rect) {
         let id = self.children[i];
         self.tree.node_mut(id).rect = rect;

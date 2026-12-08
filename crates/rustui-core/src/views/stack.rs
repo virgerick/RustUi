@@ -302,7 +302,7 @@ impl View for Divider {
     }
 }
 
-struct DividerWidget;
+pub struct DividerWidget;
 
 impl Widget for DividerWidget {
     fn measure(&mut self, cx: &mut LayoutCx, proposal: Proposal) -> Size {

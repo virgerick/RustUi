@@ -1,7 +1,7 @@
 # RustUi — Documento de Requerimientos
 
 > Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
-> Estado: **v0.6** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
+> Estado: **v0.7** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
 
 ---
 
@@ -384,6 +384,25 @@ Pendiente de navegación:
 - Gesto de deslizar para volver.
 - Las teclas sin foco no llegan a la navegación: Alt+← requiere que algo dentro de la pila tenga el foco.
 - Las hojas no se adaptan a pantallas pequeñas.
+
+### Fase 2, tercera parte (cuadrículas)
+
+- **RF-L05 `Grid` + `GridRow`**:
+  - Tabla estática: cada columna toma el ancho de su celda más ancha y cada fila el alto de su celda más alta.
+  - El espacio que sobra lo reciben las columnas flexibles (`Spacer`, formas). Si no cabe, las columnas se encogen proporcionalmente.
+  - Los hijos que no son `GridRow` (p. ej. `Divider`) ocupan todo el ancho.
+  - `.alignment`, `.horizontal_spacing`, `.vertical_spacing`.
+- **RF-L05 `LazyVGrid`**:
+  - Columnas `GridItem::fixed`, `flexible` y `adaptive` (tantas como quepan), con `.min` y `.max`.
+  - Reutiliza el motor de `LazyVStack`: cada fila virtual es ahora una fila de N celdas, y `LazyVStack` es el caso de una columna flexible.
+  - Si cambia la cantidad de columnas al redimensionar, se reacomoda.
+  - El rendimiento de `LazyVStack` no cambió: 0.21 ms por paso con 100k filas (release).
+- **Ejemplo `cuadricula`**: formulario con `Grid` y 2 000 mosaicos en `LazyVGrid` adaptativa. Verificado con captura.
+
+Pendiente de cuadrículas:
+- `LazyHGrid`.
+- Celdas que abarcan varias columnas (`grid_cell_columns`) y alineación por columna.
+- `TextField` no se estira en columnas flexibles (su ancho máximo es fijo).
 
 ## 9. Criterios de aceptación del MVP
 - [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.

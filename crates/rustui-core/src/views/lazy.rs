@@ -9,7 +9,8 @@ use rustui_render::kurbo::{Rect, Size};
 
 use crate::env::Env;
 use crate::view::{AnyView, View};
-use crate::widget::{BuildCx, LayoutCx, NodeId, Proposal, Widget};
+use crate::views::grid::{GridItem, column_widths};
+use crate::widget::{BuildCx, LayoutCx, NodeId, Proposal, Widget, align_in};
 
 /// Margen (en unidades lógicas) por encima y por debajo del área visible
 /// en el que también se construyen filas, para que no aparezcan de golpe al desplazar.
@@ -61,34 +62,123 @@ impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> LazyVStack<T, K> {
 
 impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> View for LazyVStack<T, K> {
     fn build(self, cx: &mut BuildCx) -> NodeId {
-        let node = cx.add(
-            LazyWidget::<T, K> {
-                items: Vec::new(),
-                keys: Vec::new(),
-                key: self.key,
-                view: self.view,
-                env: cx.env().clone(),
-                parent: current_scope(),
-                spacing: self.spacing,
-                estimated: self.estimated_height,
-                heights: HashMap::new(),
-                known: Vec::new(),
-                known_sum: Fenwick::default(),
-                unknown_count: Fenwick::default(),
-                total_known: 0.0,
-                measured: 0,
-                rows: HashMap::new(),
-                width: 0.0,
-            },
-            vec![],
+        build_lazy(
+            cx,
+            self.items,
+            self.key,
+            self.view,
+            vec![GridItem::flexible()],
+            0.0,
+            self.spacing,
+            self.estimated_height,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_lazy<T: Clone + 'static, K: Hash + Eq + Clone + 'static>(
+    cx: &mut BuildCx,
+    items: Box<dyn Fn() -> Vec<T>>,
+    key: Rc<dyn Fn(&T) -> K>,
+    view: Rc<dyn Fn(T) -> AnyView>,
+    columns: Vec<GridItem>,
+    column_spacing: f64,
+    spacing: f64,
+    estimated: f64,
+) -> NodeId {
+    let node = cx.add(
+        LazyWidget::<T, K> {
+            items: Vec::new(),
+            keys: Vec::new(),
+            key,
+            view,
+            env: cx.env().clone(),
+            parent: current_scope(),
+            spacing,
+            estimated,
+            heights: HashMap::new(),
+            known: Vec::new(),
+            known_sum: Fenwick::default(),
+            unknown_count: Fenwick::default(),
+            total_known: 0.0,
+            measured: 0,
+            rows: HashMap::new(),
+            width: 0.0,
+            columns,
+            column_spacing,
+            col_widths: vec![],
+        },
+        vec![],
+    );
+    let updater = cx.updater::<LazyWidget<T, K>>(node);
+    effect(move || {
+        let items = items();
+        updater.update(move |w| w.set_items(items));
+    });
+    node
+}
+
+/// Cuadrícula vertical perezosa (como `LazyVGrid` de SwiftUI): las columnas se definen
+/// con [`GridItem`] y solo se construyen las filas visibles.
+///
+/// ```ignore
+/// ScrollView::new(LazyVGrid::new(vec![GridItem::adaptive(120.0)], move || fotos.get(), |f| f.id, foto))
+/// ```
+pub struct LazyVGrid<T, K> {
+    columns: Vec<GridItem>,
+    inner: LazyVStack<T, K>,
+    column_spacing: f64,
+}
+
+impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> LazyVGrid<T, K> {
+    pub fn new<V: View>(
+        columns: Vec<GridItem>,
+        items: impl Fn() -> Vec<T> + 'static,
+        key: impl Fn(&T) -> K + 'static,
+        view: impl Fn(T) -> V + 'static,
+    ) -> Self {
+        assert!(
+            !columns.is_empty(),
+            "LazyVGrid necesita al menos una columna"
         );
-        let updater = cx.updater::<LazyWidget<T, K>>(node);
-        let items = self.items;
-        effect(move || {
-            let items = items();
-            updater.update(move |w| w.set_items(items));
-        });
-        node
+        Self {
+            columns,
+            inner: LazyVStack::new(items, key, view),
+            column_spacing: 8.0,
+        }
+    }
+
+    /// Separación vertical entre filas.
+    pub fn spacing(mut self, spacing: f64) -> Self {
+        self.inner.spacing = spacing;
+        self
+    }
+
+    /// Separación horizontal entre columnas.
+    pub fn column_spacing(mut self, spacing: f64) -> Self {
+        self.column_spacing = spacing;
+        self
+    }
+
+    pub fn estimated_row_height(mut self, height: f64) -> Self {
+        self.inner.estimated_height = height;
+        self
+    }
+}
+
+impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> View for LazyVGrid<T, K> {
+    fn build(self, cx: &mut BuildCx) -> NodeId {
+        let i = self.inner;
+        build_lazy(
+            cx,
+            i.items,
+            i.key,
+            i.view,
+            self.columns,
+            self.column_spacing,
+            i.spacing,
+            i.estimated_height,
+        )
     }
 }
 
@@ -154,14 +244,54 @@ pub struct LazyWidget<T, K> {
     total_known: f64,
     measured: usize,
     /// Filas construidas actualmente.
+    /// Celdas construidas actualmente, por clave de elemento.
     rows: HashMap<K, Row>,
     width: f64,
+    columns: Vec<GridItem>,
+    column_spacing: f64,
+    /// Ancho de cada columna para el ancho actual (su cantidad = celdas por fila).
+    col_widths: Vec<f64>,
 }
 
 impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> LazyWidget<T, K> {
-    /// Cantidad de filas construidas ahora mismo (para pruebas e inspección).
+    /// Cantidad de celdas construidas ahora mismo (para pruebas e inspección).
     pub fn built_rows(&self) -> usize {
         self.rows.len()
+    }
+
+    /// Celdas por fila.
+    fn cols(&self) -> usize {
+        self.col_widths.len().max(1)
+    }
+
+    /// Cantidad de filas (de la cuadrícula).
+    fn row_count(&self) -> usize {
+        self.items.len().div_ceil(self.cols())
+    }
+
+    /// Clave con la que se recuerda la altura de la fila `r`: la de su primer elemento.
+    fn row_key(&self, r: usize) -> &K {
+        &self.keys[r * self.cols()]
+    }
+
+    /// Recalcula las columnas para `width`. Si cambia la cantidad, las alturas medidas
+    /// ya no sirven (las filas agrupan otros elementos).
+    fn set_width(&mut self, width: f64) {
+        let widths = column_widths(&self.columns, width, self.column_spacing);
+        if widths.len() != self.col_widths.len() {
+            self.col_widths = widths;
+            self.heights.clear();
+            self.reset_known();
+        } else {
+            self.col_widths = widths;
+        }
+    }
+
+    fn reset_known(&mut self) {
+        self.known = (0..self.row_count())
+            .map(|r| self.heights.get(self.row_key(r)).copied())
+            .collect();
+        self.rebuild_sums();
     }
 
     pub fn len(&self) -> usize {
@@ -179,12 +309,7 @@ impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> LazyWidget<T, K> {
         // las alturas olvidadas se descartan aquí.
         let alive: std::collections::HashSet<&K> = self.keys.iter().collect();
         self.heights.retain(|k, _| alive.contains(k));
-        self.known = self
-            .keys
-            .iter()
-            .map(|k| self.heights.get(k).copied())
-            .collect();
-        self.rebuild_sums();
+        self.reset_known();
     }
 
     fn rebuild_sums(&mut self) {
@@ -211,7 +336,7 @@ impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> LazyWidget<T, K> {
             self.measured += 1;
         }
         self.known[i] = Some(h);
-        self.heights.insert(self.keys[i].clone(), h);
+        self.heights.insert(self.row_key(i).clone(), h);
         true
     }
 
@@ -235,14 +360,14 @@ impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> LazyWidget<T, K> {
     }
 
     fn total_height(&self) -> f64 {
-        let n = self.items.len();
+        let n = self.row_count();
         let unknown = (n - self.measured) as f64;
         self.total_known + unknown * self.fallback() + self.spacing * n.saturating_sub(1) as f64
     }
 
     /// Primera fila cuyo final queda por debajo de `y` (relativo al inicio de la lista).
     fn first_ending_after(&self, y: f64, fb: f64) -> usize {
-        let (mut lo, mut hi) = (0, self.items.len());
+        let (mut lo, mut hi) = (0, self.row_count());
         while lo < hi {
             let mid = (lo + hi) / 2;
             if self.offset_of(mid, fb) + self.height_of(mid, fb) < y {
@@ -261,11 +386,17 @@ impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> Widget for LazyWidget<T
             Some(w) if w.is_finite() => w,
             _ => self.width,
         };
+        // La cantidad de columnas (y con ella la altura total) depende del ancho.
+        if width > 0.0 {
+            self.set_width(width);
+        }
         Size::new(width, self.total_height())
     }
 
     fn place(&mut self, cx: &mut LayoutCx, rect: Rect) {
         self.width = rect.width();
+        self.set_width(rect.width());
+        let cols = self.cols();
         let visible = cx
             .visible_rect()
             .map_or(rect, |v| v.intersect(rect))
@@ -275,7 +406,7 @@ impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> Widget for LazyWidget<T
         // 1. Qué filas caen en el área visible, según alturas conocidas o estimadas.
         let mut wanted = Vec::new();
         let mut i = self.first_ending_after(visible.y0 - rect.y0, fb);
-        while i < self.items.len() {
+        while i < self.row_count() {
             if rect.y0 + self.offset_of(i, fb) > visible.y1 {
                 break;
             }
@@ -283,8 +414,15 @@ impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> Widget for LazyWidget<T
             i += 1;
         }
 
-        // 2. Liberar las filas que ya no se necesitan.
-        let keep: std::collections::HashSet<&K> = wanted.iter().map(|&i| &self.keys[i]).collect();
+        // Elementos de esas filas.
+        let n = self.items.len();
+        let cells: Vec<usize> = wanted
+            .iter()
+            .flat_map(|&r| r * cols..((r + 1) * cols).min(n))
+            .collect();
+
+        // 2. Liberar las celdas que ya no se necesitan.
+        let keep: std::collections::HashSet<&K> = cells.iter().map(|&i| &self.keys[i]).collect();
         let gone: Vec<K> = self
             .rows
             .keys()
@@ -299,7 +437,7 @@ impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> Widget for LazyWidget<T
         }
 
         // 3. Construir las que faltan.
-        for &i in &wanted {
+        for &i in &cells {
             let k = &self.keys[i];
             if !self.rows.contains_key(k) {
                 let scope = Scope::new_in(self.parent);
@@ -309,7 +447,7 @@ impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> Widget for LazyWidget<T
             }
         }
         cx.set_children(
-            wanted
+            cells
                 .iter()
                 .map(|&i| self.rows[&self.keys[i]].node)
                 .collect(),
@@ -319,13 +457,25 @@ impl<T: Clone + 'static, K: Hash + Eq + Clone + 'static> Widget for LazyWidget<T
         //    cambió: se pide otro pase para que el scroll lo refleje.
         let mut changed = false;
         let mut y = rect.y0 + wanted.first().map_or(0.0, |&i| self.offset_of(i, fb));
-        let proposal = Proposal::new(Some(rect.width()), None);
-        for (pos, &i) in wanted.iter().enumerate() {
-            let size = cx.measure_child(pos, proposal);
-            changed |= self.record_height(i, size.height);
-            let x = rect.x0 + (rect.width() - size.width) / 2.0;
-            cx.place_child(pos, Rect::new(x, y, x + size.width, y + size.height));
-            y += size.height + self.spacing;
+        let widths = self.col_widths.clone();
+        let total: f64 = widths.iter().sum::<f64>() + self.column_spacing * (cols - 1) as f64;
+        let x0 = rect.x0 + ((rect.width() - total) / 2.0).max(0.0);
+        let mut pos = 0;
+        for &r in &wanted {
+            let in_row = (n - r * cols).min(cols);
+            let sizes: Vec<Size> = (0..in_row)
+                .map(|j| cx.measure_child(pos + j, Proposal::new(Some(widths[j]), None)))
+                .collect();
+            let h = sizes.iter().map(|s| s.height).fold(0.0, f64::max);
+            changed |= self.record_height(r, h);
+            let mut x = x0;
+            for (j, s) in sizes.iter().enumerate() {
+                let cell = Rect::new(x, y, x + widths[j], y + h);
+                cx.place_child(pos + j, align_in(cell, *s, 0.5, 0.5));
+                x += widths[j] + self.column_spacing;
+            }
+            pos += in_row;
+            y += h + self.spacing;
         }
         if changed {
             cx.request_another_pass();
