@@ -3,6 +3,7 @@
 pub use accesskit;
 
 pub mod a11y;
+pub mod animation;
 pub mod env;
 pub mod style;
 pub mod ui;
@@ -10,6 +11,7 @@ pub mod view;
 pub mod views;
 pub mod widget;
 
+pub use animation::{Animation, Edge, Transition, with_animation};
 pub use env::{CurrentFont, Env, Foreground};
 pub use style::{
     Alignment, Color, ColorScheme, Font, HorizontalAlignment, Insets, Theme, VerticalAlignment,

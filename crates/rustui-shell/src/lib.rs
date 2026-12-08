@@ -36,6 +36,8 @@ struct WindowState {
     /// Puente con los lectores de pantalla del sistema (AT-SPI, UIA, NSAccessibility).
     accessibility: accesskit_winit::Adapter,
     title: String,
+    /// Origen del reloj de animación.
+    started: std::time::Instant,
 }
 
 struct Shell {
@@ -155,6 +157,7 @@ impl ApplicationHandler<AccessKitEvent> for Shell {
             ime_allowed: false,
             accessibility,
             title: self.config.title.clone(),
+            started: std::time::Instant::now(),
         };
         let logical = state.logical_size();
         state.ui.set_size(logical);
@@ -236,6 +239,7 @@ impl ApplicationHandler<AccessKitEvent> for Shell {
             }
             WindowEvent::Ime(Ime::Commit(text)) => state.key(Key::Other, Some(text)),
             WindowEvent::RedrawRequested => {
+                state.ui.set_time(state.started.elapsed().as_secs_f64());
                 state.ui.update();
                 let scale = state.window.scale_factor();
                 state.ui.paint(&mut state.scene, scale);

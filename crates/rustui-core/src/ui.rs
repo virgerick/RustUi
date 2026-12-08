@@ -43,18 +43,19 @@ pub struct Ui {
     pub(crate) window_root: NodeId,
     content_root: NodeId,
     scope: Scope,
-    updates: UpdateQueue,
+    pub(crate) updates: UpdateQueue,
     theme: Theme,
     size: Size,
     needs_layout: bool,
     pub(crate) needs_paint: bool,
     pointer: Option<Point>,
-    hovered: Option<NodeId>,
-    pressed: Option<NodeId>,
-    captured: Option<NodeId>,
+    pub(crate) hovered: Option<NodeId>,
+    pub(crate) pressed: Option<NodeId>,
+    pub(crate) captured: Option<NodeId>,
     pub(crate) focused: Option<NodeId>,
     /// El foco llegó por teclado: se dibuja el anillo de foco.
     pub(crate) focus_visible: bool,
+    pub(crate) animator: crate::animation::Animator,
 }
 
 impl Ui {
@@ -92,6 +93,7 @@ impl Ui {
             captured: None,
             focused: None,
             focus_visible: false,
+            animator: Default::default(),
         }
     }
 
@@ -100,6 +102,7 @@ impl Ui {
         if self.size != size {
             self.size = size;
             self.needs_layout = true;
+            self.animator.suppress = true;
         }
     }
 
@@ -119,7 +122,10 @@ impl Ui {
 
     /// Hay cambios pendientes que requieren un nuevo cuadro.
     pub fn needs_redraw(&self) -> bool {
-        self.needs_layout || self.needs_paint || !self.updates.borrow().is_empty()
+        self.needs_layout
+            || self.needs_paint
+            || !self.updates.borrow().is_empty()
+            || self.animator.is_active()
     }
 
     /// Forma del cursor según el elemento bajo el puntero.
@@ -145,16 +151,19 @@ impl Ui {
     pub fn update(&mut self) {
         // Un layout puede encolar más trabajo (contenedores perezosos que construyen filas);
         // se repite unas pocas veces hasta estabilizarse.
+        self.begin_animation_pass();
         for _ in 0..4 {
             self.update_pass();
             if self.updates.borrow().is_empty() {
                 break;
             }
         }
+        self.end_animation_pass();
     }
 
     fn update_pass(&mut self) {
         let mut applied = false;
+        self.retain_removals();
         loop {
             let next = self.updates.borrow_mut().pop_front();
             let Some(apply) = next else { break };
@@ -165,6 +174,7 @@ impl Ui {
             apply(&mut cx);
             applied = true;
         }
+        self.settle_removals();
         if applied {
             // Pueden haber desaparecido nodos referenciados por el estado de interacción.
             let tree = &self.tree;
@@ -224,12 +234,19 @@ impl Ui {
 
     fn paint_node(&mut self, id: NodeId, scene: &mut Scene, transform: Affine, clip: Rect) {
         let node = self.tree.node(id);
-        let rect = node.rect;
+        let state = self.paint_state(id, node.rect);
+        let rect = state.rect;
         // Culling: lo que queda fuera del área visible (p. ej. filas fuera de un scroll)
         // no se pinta. Los fragmentos no tienen rectángulo propio.
         if !node.fragment && rect.intersect(clip).is_zero_area() && rect != Rect::ZERO {
             return;
         }
+        // Vista que entra o sale: capa con opacidad y transformación propia.
+        let layer_transform = state.layer.map(|(alpha, extra)| {
+            scene.push_layer(Fill::NonZero, peniko::Mix::Normal, alpha, transform, &clip);
+            transform * extra
+        });
+        let transform = layer_transform.unwrap_or(transform);
         let (theme, hovered, pressed, focused) =
             (&self.theme, self.hovered, self.pressed, self.focused);
         let make_cx = |scene| PaintCx {
@@ -251,7 +268,10 @@ impl Ui {
         } else {
             clip
         };
-        let children = self.tree.node(id).children.clone();
+        let mut children = self.tree.node(id).children.clone();
+        if self.animator.is_active() {
+            children.extend(self.ghosts_of(id));
+        }
         for c in children {
             self.paint_node(c, scene, transform, child_clip);
         }
@@ -276,6 +296,9 @@ impl Ui {
             let ring = RoundedRect::from_rect(rect.inflate(3.0, 3.0), 10.0);
             let color = self.theme.accent.with_alpha(0.6);
             scene.stroke(&Stroke::new(2.5), transform, color, None, &ring);
+        }
+        if layer_transform.is_some() {
+            scene.pop_layer();
         }
     }
 
@@ -333,6 +356,7 @@ impl Ui {
     /// Rueda del mouse / gesto de desplazamiento en `pos` (unidades lógicas).
     /// Se ofrece al contenedor más profundo bajo el puntero y sube si no lo consume.
     pub fn scroll(&mut self, pos: Point, delta: Vec2) {
+        self.animator.suppress = true;
         for id in self.path_at(pos).into_iter().rev() {
             if self.dispatch(id, |w, cx| w.on_scroll(cx, delta)) {
                 break;

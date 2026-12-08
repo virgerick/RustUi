@@ -289,6 +289,16 @@ pub trait Widget: Any {
         false
     }
 
+    /// Animación implícita que este nodo aplica a su subárbol (`.animation`).
+    fn animation(&self) -> Option<crate::animation::Animation> {
+        None
+    }
+
+    /// Transición de entrada/salida de este nodo (`.transition`).
+    fn transition(&self) -> Option<crate::animation::Transition> {
+        None
+    }
+
     /// Rol de accesibilidad. `None` = el nodo no se expone a los lectores de pantalla
     /// (sus descendientes expuestos se cuelgan del ancestro expuesto más cercano).
     fn a11y_role(&self) -> Option<accesskit::Role> {
@@ -336,6 +346,9 @@ struct Slot {
 pub(crate) struct Tree {
     slots: Vec<Slot>,
     free: Vec<u32>,
+    /// Si es `Some`, `remove` aparta los nodos aquí en vez de destruirlos (para que
+    /// puedan salir con una transición animada).
+    pub(crate) retained: Option<Vec<NodeId>>,
 }
 
 impl Tree {
@@ -396,6 +409,19 @@ impl Tree {
 
     /// Elimina un nodo y todos sus descendientes.
     pub(crate) fn remove(&mut self, id: NodeId) {
+        if let Some(retained) = &mut self.retained
+            && self
+                .slots
+                .get(id.index as usize)
+                .is_some_and(|s| s.generation == id.generation && s.node.is_some())
+        {
+            retained.push(id);
+            return;
+        }
+        self.destroy(id);
+    }
+
+    fn destroy(&mut self, id: NodeId) {
         if !self.contains(id) {
             return;
         }
@@ -404,7 +430,7 @@ impl Tree {
         };
         self.free.push(id.index);
         for c in node.children {
-            self.remove(c);
+            self.destroy(c);
         }
     }
 

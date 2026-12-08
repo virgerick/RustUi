@@ -144,6 +144,25 @@ pub trait ViewExt: View + Sized {
         OnTap::new(self, Rc::new(action))
     }
 
+    /// Anima los cambios de layout de esta vista y su contenido cuando cambia el estado.
+    fn animation(self, animation: crate::animation::Animation) -> crate::animation::Animated<Self> {
+        crate::animation::Animated {
+            content: self,
+            animation,
+        }
+    }
+
+    /// Cómo entra y sale esta vista cuando aparece o desaparece durante un cambio animado.
+    fn transition(
+        self,
+        transition: crate::animation::Transition,
+    ) -> crate::animation::Transitioned<Self> {
+        crate::animation::Transitioned {
+            content: self,
+            transition,
+        }
+    }
+
     /// Nombre que leen los lectores de pantalla (reemplaza al texto visible).
     fn accessibility_label(self, label: impl Into<String>) -> crate::a11y::Accessibility<Self> {
         crate::a11y::Accessibility {

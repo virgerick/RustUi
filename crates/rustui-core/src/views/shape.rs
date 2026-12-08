@@ -90,7 +90,7 @@ impl View for Shape {
     }
 }
 
-pub(crate) struct ShapeWidget {
+pub struct ShapeWidget {
     pub(crate) kind: ShapeKind,
     pub(crate) fill: Option<Color>,
     pub(crate) stroke: Option<(Color, f64)>,

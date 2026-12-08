@@ -1,7 +1,7 @@
 # RustUi — Documento de Requerimientos
 
 > Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
-> Estado: **v0.4** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 implementada · Fase 1 en curso
+> Estado: **v0.5** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 implementada · Fase 1 en curso
 
 ---
 
@@ -341,6 +341,23 @@ Pendiente en la fase 1:
 - **Accesibilidad**: AccessKit.
 - **Rendimiento**: layout incremental, porque hoy cualquier cambio rehace todo el layout. Además, las posiciones de señales y efectos liberados todavía no se reutilizan.
 - **`TextField`**: falta portapapeles, deshacer, parpadeo del cursor y texto RTL (hoy el cursor asume LTR).
+
+### Fase 2, primera parte (animaciones)
+
+- **RF-A02 `with_animation(anim, || cambio)`**: anima todos los cambios de layout que provoque ese cambio de estado.
+- **RF-A01 `.animation(anim)`**: anima los cambios de layout de su subárbol cada vez que cambia el estado. No se activa al hacer scroll ni al redimensionar la ventana. No hay forma `value:`: cualquier cambio de estado dispara la animación.
+- **RF-A03 Curvas**: `linear`, `ease_in`, `ease_out`, `ease_in_out` y `spring(response, damping)`, con los atajos `smooth`, `snappy` y `bouncy`. También `.delay` y `.speed`.
+- **RF-A04 Transiciones**: `opacity`, `scale`, `offset`, `move_edge`, `slide`, `identity`, `asymmetric` y `.combined`. Una vista que sale se conserva como "fantasma" hasta terminar la animación: se pinta, pero no recibe eventos ni aparece en la accesibilidad.
+- **Cómo funciona**: el layout siempre calcula el rectángulo final, que es el que usan la detección de clics y la accesibilidad. Al pintar se interpola desde el rectángulo anterior. Una vista reconstruida por `dyn_view` conserva su identidad si queda en la misma posición y es del mismo tipo, como en SwiftUI.
+- **Reloj**: `Ui::set_time` en el shell y `Ui::advance_time` en pruebas, que así son deterministas. Mientras haya animaciones, `needs_redraw()` sigue pidiendo cuadros.
+- **Ejemplo `animaciones`**: verificado en la GPU disparando los botones por AT-SPI y capturando cuadros. La barra pasa de 103 a 206 px de forma gradual, y el saludo y la fila eliminada entran y salen con escala, desplazamiento y fundido.
+
+Pendiente de animaciones:
+- **RF-A05 `Animatable`**: animar propiedades internas de los widgets, como la perilla del `Toggle`, colores u opacidad.
+- **Interrupciones**: una animación interrumpida arranca desde la posición actual, pero sin conservar la velocidad.
+- **Texto**: se mueve, pero no cambia el ajuste de línea durante la animación.
+- **Fantasmas**: se pintan encima de sus hermanos.
+- **RF-A06 `matched_geometry_effect`**.
 
 ## 9. Criterios de aceptación del MVP
 - [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.
