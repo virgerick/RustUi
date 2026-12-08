@@ -144,6 +144,19 @@ pub trait ViewExt: View + Sized {
         OnTap::new(self, Rc::new(action))
     }
 
+    /// Pinta esta vista con el tema claro u oscuro, sin importar el de la ventana
+    /// (útil en previews y capturas). Agrega `.background(Rectangle().fill(Color::BACKGROUND))`
+    /// dentro si necesitas también el fondo del tema.
+    fn color_scheme(
+        self,
+        scheme: crate::style::ColorScheme,
+    ) -> crate::views::modifiers::ColorSchemed<Self> {
+        crate::views::modifiers::ColorSchemed {
+            content: self,
+            scheme,
+        }
+    }
+
     /// Presenta `content` en una hoja modal mientras `presented` sea `true`. Se cierra con
     /// Escape, tocando el fondo o poniendo `presented` en `false`.
     fn sheet<C: View>(

@@ -51,7 +51,13 @@ impl Widget for AccessibilityWidget {
 fn label_from_contents(role: Role) -> bool {
     matches!(
         role,
-        Role::Button | Role::CheckBox | Role::Switch | Role::Link | Role::MenuItem | Role::Tab
+        Role::Button
+            | Role::CheckBox
+            | Role::Switch
+            | Role::Link
+            | Role::MenuItem
+            | Role::Tab
+            | Role::RadioButton
     )
 }
 

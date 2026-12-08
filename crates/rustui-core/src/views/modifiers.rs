@@ -301,6 +301,38 @@ impl Widget for OnTapWidget {
     }
 }
 
+/// Ver [`crate::ViewExt::color_scheme`].
+pub struct ColorSchemed<V> {
+    pub(crate) content: V,
+    pub(crate) scheme: crate::style::ColorScheme,
+}
+
+impl<V: View> View for ColorSchemed<V> {
+    fn build(self, cx: &mut BuildCx) -> NodeId {
+        let child = self.content.build(cx);
+        cx.add(
+            ColorSchemeWidget(crate::style::Theme::for_scheme(self.scheme)),
+            vec![child],
+        )
+    }
+}
+
+struct ColorSchemeWidget(crate::style::Theme);
+
+impl Widget for ColorSchemeWidget {
+    fn measure(&mut self, cx: &mut LayoutCx, proposal: Proposal) -> Size {
+        cx.measure_child(0, proposal)
+    }
+
+    fn theme(&self) -> Option<crate::style::Theme> {
+        Some(self.0.clone())
+    }
+
+    fn debug_name(&self) -> &'static str {
+        "ColorScheme"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::resolve_dim;

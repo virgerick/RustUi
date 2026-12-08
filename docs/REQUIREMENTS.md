@@ -1,7 +1,7 @@
 # RustUi — Documento de Requerimientos
 
 > Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
-> Estado: **v0.10** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
+> Estado: **v0.11** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
 
 ---
 
@@ -452,6 +452,25 @@ Pendiente de herramientas:
 Pendiente:
 - `TabView` con la barra abajo o con íconos, y construcción perezosa de pestañas.
 - `NavigationSplitView` de tres columnas y plegado automático en ventanas angostas.
+
+### Fase 3, primera parte (pintar sin ventana)
+
+- **`OffscreenRenderer`** (rustui-render): el mismo renderer vello/wgpu de la app, pero sobre una textura en memoria cuyos píxeles se leen de vuelta. Necesita GPU o un Vulkan por software (lavapipe en CI).
+- **`Image`**: RGBA8 con `save_png`/`load_png`, `pixel(x, y)` y `diff(&esperada, tolerancia)` con imagen de diferencias.
+- **`Ui::render_image(renderer, escala)`**: actualiza, pinta y devuelve la ventana completa como imagen.
+- **`rustui::testing`**:
+  - `render(vista, Snapshot::new(w, h).scale(2.0).dark())` y `render_ui(&mut ui, escala)`.
+  - `assert_snapshot("nombre", &img)` compara contra `tests/snapshots/nombre.png` y la crea la primera vez.
+  - Si difiere, deja `nombre.actual.png` y `nombre.diff.png` en `target/rustui-snapshots/`.
+  - `RUSTUI_UPDATE_SNAPSHOTS=1` acepta los cambios.
+- **`.color_scheme(ColorScheme)`**: pinta un subárbol con el tema claro u oscuro, sin importar el de la ventana.
+- **Previews**:
+  - El navegador tiene selectores Claro/Oscuro y Libre/Teléfono/Tableta; los lienzos de tamaño fijo se desplazan si no caben.
+  - `preview::render_all(dir, w, h)` exporta cada preview a PNG claro y oscuro.
+
+Pendiente:
+- Renderizado por CPU para máquinas sin GPU.
+- Ajustar la tolerancia de las snapshots por prueba.
 
 ## 9. Criterios de aceptación del MVP
 - [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.

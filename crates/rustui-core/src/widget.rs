@@ -297,6 +297,11 @@ pub trait Widget: Any {
         false
     }
 
+    /// Tema con el que se pinta este nodo y su subárbol (`.color_scheme`).
+    fn theme(&self) -> Option<crate::style::Theme> {
+        None
+    }
+
     /// Animación implícita que este nodo aplica a su subárbol (`.animation`).
     fn animation(&self) -> Option<crate::animation::Animation> {
         None

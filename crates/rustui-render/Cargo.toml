@@ -7,5 +7,6 @@ repository.workspace = true
 
 [dependencies]
 parley = "0.14.0"
+png = "0.18.1"
 pollster = "1.0.3"
 vello = "0.12.1"

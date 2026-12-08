@@ -134,17 +134,60 @@ fn browser(previews: Vec<&'static Preview>, start: usize) -> impl View {
     .spacing(2.0);
 
     let all = all();
+    let oscuro = state(false);
+    let tamano = state(0usize);
     let detail = dyn_view(move || {
         let p = all[selected.get().min(all.len() - 1)];
-        VStack::new((
-            Text::new(p.title).font(Font::headline()),
-            Text::new(format!("{}::{} · {}:{}", p.module, p.name, p.file, p.line))
-                .font(Font::caption())
-                .foreground(Color::SECONDARY),
-            Divider,
-            (p.build)().fill_max(rustui_core::Alignment::CENTER),
+        let scheme = if oscuro.get() {
+            rustui_core::ColorScheme::Dark
+        } else {
+            rustui_core::ColorScheme::Light
+        };
+        let (_, size) = SIZES[tamano.get()];
+        // La preview, con el tema elegido y su fondo, en el tamaño elegido.
+        let lienzo = rustui_core::ZStack::new((
+            rustui_core::Rectangle().fill(Color::BACKGROUND),
+            (p.build)(),
         ))
-        .spacing(6.0)
+        .color_scheme(scheme);
+        let lienzo = match size {
+            // Tamaño fijo: si no cabe, se desplaza (la cabecera queda fija).
+            Some((w, h)) => ScrollView::new(
+                lienzo
+                    .frame()
+                    .size(w, h)
+                    .overlay(rustui_core::Rectangle().stroke(Color::SEPARATOR, 1.0)),
+            )
+            .boxed(),
+            None => lienzo.fill_max(rustui_core::Alignment::CENTER).boxed(),
+        };
+        VStack::new((
+            rustui_core::HStack::new((
+                VStack::new((
+                    Text::new(p.title).font(Font::headline()),
+                    Text::new(format!("{}::{} · {}:{}", p.module, p.name, p.file, p.line))
+                        .font(Font::caption())
+                        .foreground(Color::SECONDARY),
+                ))
+                .alignment(rustui_core::HorizontalAlignment::Leading)
+                .spacing(2.0),
+                rustui_core::Spacer::new(),
+                segmented(
+                    vec!["Claro", "Oscuro"],
+                    move || oscuro.get() as usize,
+                    move |i| oscuro.set(i == 1),
+                ),
+                segmented(
+                    SIZES.map(|(n, _)| n).to_vec(),
+                    move || tamano.get(),
+                    move |i| tamano.set(i),
+                ),
+            ))
+            .spacing(12.0),
+            Divider,
+            lienzo.fill_max(rustui_core::Alignment::CENTER),
+        ))
+        .spacing(8.0)
         .padding(16)
     });
 
@@ -156,4 +199,80 @@ fn browser(previews: Vec<&'static Preview>, start: usize) -> impl View {
 /// `mi_app::vistas::tarjeta` → `vistas::tarjeta` (sin el crate).
 fn short_module(module: &str) -> &str {
     module.split_once("::").map_or(module, |(_, rest)| rest)
+}
+
+/// Tamaños del lienzo: libre (todo el espacio) o fijos.
+const SIZES: [(&str, Option<(f64, f64)>); 3] = [
+    ("Libre", None),
+    ("Teléfono", Some((390.0, 640.0))),
+    ("Tableta", Some((768.0, 540.0))),
+];
+
+/// Control segmentado simple.
+fn segmented(
+    labels: Vec<&'static str>,
+    current: impl Fn() -> usize + Clone + 'static,
+    choose: impl Fn(usize) + Clone + 'static,
+) -> impl View {
+    let buttons: Vec<AnyView> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
+            let (current, choose, current2) = (current.clone(), choose.clone(), current.clone());
+            let fondo = dyn_view(move || {
+                let color = if current() == i {
+                    Color::BACKGROUND
+                } else {
+                    Color::CLEAR
+                };
+                rustui_core::RoundedRectangle(6.0).fill(color)
+            });
+            Button::with_label(
+                Text::new(*label)
+                    .font(Font::caption())
+                    .foreground(Color::PRIMARY)
+                    .padding(Insets::symmetric(4.0, 10.0))
+                    .background(fondo),
+                move || choose(i),
+            )
+            .style(ButtonStyle::Plain)
+            .accessibility_role(rustui_core::accesskit::Role::RadioButton)
+            .accessibility_selected(move || current2() == i)
+            .boxed()
+        })
+        .collect();
+    rustui_core::HStack::new(buttons)
+        .spacing(2.0)
+        .padding(2)
+        .background(rustui_core::Capsule().fill(Color::FILL))
+}
+
+/// Renderiza cada preview a `dir/<nombre>.claro.png` y `dir/<nombre>.oscuro.png`
+/// (`width`×`height` lógicos, escala 2). Devuelve las rutas escritas.
+pub fn render_all(
+    dir: impl AsRef<std::path::Path>,
+    width: f64,
+    height: f64,
+) -> std::io::Result<Vec<std::path::PathBuf>> {
+    let mut out = Vec::new();
+    for p in all() {
+        for (suffix, snap) in [
+            (
+                "claro",
+                crate::testing::Snapshot::new(width, height).scale(2.0),
+            ),
+            (
+                "oscuro",
+                crate::testing::Snapshot::new(width, height)
+                    .scale(2.0)
+                    .dark(),
+            ),
+        ] {
+            let img = crate::testing::render((p.build)(), snap);
+            let path = dir.as_ref().join(format!("{}.{suffix}.png", p.name));
+            img.save_png(&path)?;
+            out.push(path);
+        }
+    }
+    Ok(out)
 }

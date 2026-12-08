@@ -19,6 +19,7 @@
 //! ```
 
 pub mod preview;
+pub mod testing;
 
 pub use rustui_core as core;
 pub use rustui_macros::preview;

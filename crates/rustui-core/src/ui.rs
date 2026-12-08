@@ -46,6 +46,8 @@ pub struct Ui {
     scope: Scope,
     pub(crate) updates: UpdateQueue,
     theme: Theme,
+    /// Temas impuestos por `.color_scheme` en la rama que se está pintando.
+    theme_stack: Vec<Theme>,
     pub(crate) size: Size,
     needs_layout: bool,
     pub(crate) needs_paint: bool,
@@ -100,6 +102,7 @@ impl Ui {
             focused: None,
             focus_visible: false,
             animator: Default::default(),
+            theme_stack: Vec::new(),
             overlays,
             inspector: Default::default(),
         }
@@ -240,6 +243,23 @@ impl Ui {
         self.tree.node_mut(root).rect = rect;
     }
 
+    /// Actualiza, pinta y renderiza la ventana completa a una imagen (sin ventana real).
+    /// El tamaño en píxeles es el lógico por `scale`.
+    pub fn render_image(
+        &mut self,
+        renderer: &mut rustui_render::OffscreenRenderer,
+        scale: f64,
+    ) -> Result<rustui_render::Image, rustui_render::Error> {
+        self.update();
+        let mut scene = Scene::new();
+        self.paint(&mut scene, scale);
+        let (w, h) = (
+            (self.size.width * scale).round() as u32,
+            (self.size.height * scale).round() as u32,
+        );
+        renderer.render(&scene, w, h, self.background())
+    }
+
     /// Pinta todo el árbol en `scene` (que se limpia antes). `scale` = factor DPI.
     pub fn paint(&mut self, scene: &mut Scene, scale: f64) {
         scene.reset();
@@ -268,8 +288,18 @@ impl Ui {
             transform * extra
         });
         let transform = layer_transform.unwrap_or(transform);
-        let (theme, hovered, pressed, focused) =
-            (&self.theme, self.hovered, self.pressed, self.focused);
+        // `.color_scheme(...)`: esta rama se pinta con otro tema.
+        let own_theme = self.tree.node(id).widget.as_deref().and_then(|w| w.theme());
+        let pushed = own_theme.is_some();
+        if let Some(t) = own_theme {
+            self.theme_stack.push(t);
+        }
+        let (theme, hovered, pressed, focused) = (
+            self.theme_stack.last().unwrap_or(&self.theme),
+            self.hovered,
+            self.pressed,
+            self.focused,
+        );
         let make_cx = |scene| PaintCx {
             scene,
             theme,
@@ -299,8 +329,12 @@ impl Ui {
         if clips {
             scene.pop_layer();
         }
-        let (theme, hovered, pressed, focused) =
-            (&self.theme, self.hovered, self.pressed, self.focused);
+        let (theme, hovered, pressed, focused) = (
+            self.theme_stack.last().unwrap_or(&self.theme),
+            self.hovered,
+            self.pressed,
+            self.focused,
+        );
         self.tree.with_widget(id, |w, _| {
             let mut cx = PaintCx {
                 scene,
@@ -315,8 +349,12 @@ impl Ui {
         });
         if self.focus_visible && self.focused == Some(id) && !accepts_text {
             let ring = RoundedRect::from_rect(rect.inflate(3.0, 3.0), 10.0);
-            let color = self.theme.accent.with_alpha(0.6);
+            let accent = self.theme_stack.last().unwrap_or(&self.theme).accent;
+            let color = accent.with_alpha(0.6);
             scene.stroke(&Stroke::new(2.5), transform, color, None, &ring);
+        }
+        if pushed {
+            self.theme_stack.pop();
         }
         if layer_transform.is_some() {
             scene.pop_layer();
