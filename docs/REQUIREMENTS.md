@@ -1,7 +1,7 @@
 # RustUi — Documento de Requerimientos
 
 > Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
-> Estado: **v0.12** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
+> Estado: **v0.13** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
 
 ---
 
@@ -487,6 +487,24 @@ Pendiente:
 Pendiente:
 - Carga asíncrona de archivos grandes y desde URL (`AsyncImage`).
 - Imágenes @2x según la escala de la pantalla, íconos vectoriales (SVG o símbolos) y GIF animado.
+
+### Fase 3, tercera parte (edición de texto)
+
+- **Núcleo de edición compartido** por `TextField` y el nuevo `TextEditor`, sobre la selección de parley:
+  - Mouse: arrastre, Shift+clic, doble clic (palabra) y triple clic (línea o todo). `PointerEvent.clicks` lo calcula `Ui` (0,5 s y 4 pt de tolerancia).
+  - Teclado: carácter por grafema, palabra (Ctrl; Alt en macOS), inicio/fin de línea visual, Ctrl+Inicio/Fin, y borrado por palabra con Ctrl+Retroceso/Supr.
+  - Portapapeles con Ctrl/Cmd+C, X y V; en una línea, los saltos pegados se vuelven espacios.
+  - Deshacer/rehacer con Ctrl+Z, Ctrl+Shift+Z y Ctrl+Y. Lo escrito de corrido se agrupa por palabra; los cambios externos al binding limpian el historial.
+- **`TextEditor::new(binding).placeholder(…)`**: varias líneas con ajuste al ancho, Enter inserta salto de línea, desplazamiento propio con la rueda y siguiendo al cursor. Ocupa la altura propuesta (5 líneas por defecto). Rol `MultilineTextInput`.
+- **Portapapeles**: trait `Clipboard`; `Ui` usa uno en memoria y la ventana instala el del sistema (`arboard`, X11 y Wayland).
+- **`.fixed_size()`**: la vista usa su tamaño ideal. Las etiquetas de `TabView` ya no se parten.
+- **Pruebas**: `Ui::press_with`, `Ui::widget_mut` y `Ui::set_clipboard_text`.
+- **Ejemplo `pestanas`**: pestaña "Notas" con contador de palabras.
+
+Pendiente:
+- Preedición del IME (texto en composición) y posición de la ventana del IME.
+- Parpadeo del cursor, menú contextual y selección primaria de X11.
+- Arrastrar para mover texto.
 
 ## 9. Criterios de aceptación del MVP
 - [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.

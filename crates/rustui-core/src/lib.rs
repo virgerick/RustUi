@@ -4,6 +4,7 @@ pub use accesskit;
 
 pub mod a11y;
 pub mod animation;
+pub mod clipboard;
 pub mod env;
 pub mod inspector;
 pub mod style;
@@ -32,6 +33,7 @@ pub use views::shape::{Capsule, Circle, Rectangle, RoundedRectangle, Shape};
 pub use views::stack::{Divider, HStack, Spacer, VStack, ZStack};
 pub use views::tabs::TabView;
 pub use views::text::{IntoText, Text};
+pub use views::text_input::TextEditor;
 pub use widget::{
     Axis, BuildCx, CursorShape, EventCx, Key, KeyEvent, LayoutCx, Modifiers, NodeId, PaintCx,
     PointerEvent, PointerKind, Proposal, TreeUpdater, UpdateCx, Updater, Widget,

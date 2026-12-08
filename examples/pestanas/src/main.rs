@@ -7,11 +7,12 @@ fn main() {
             TabView::new()
                 .tab("Contador", contador)
                 .tab("Ajustes", ajustes)
+                .tab("Notas", notas)
                 .tab("Acerca de", || {
                     Text::new("RustUi · interfaz declarativa en Rust").foreground(Color::SECONDARY)
                 })
         })
-        .size(460.0, 320.0)
+        .size(520.0, 360.0)
         .run();
 }
 
@@ -33,4 +34,24 @@ fn ajustes() -> impl View {
     ))
     .spacing(14.0)
     .padding(24)
+}
+
+fn notas() -> impl View {
+    let texto = state(String::new());
+    VStack::new((
+        TextEditor::new(texto).placeholder("Escribe tus notas… (Ctrl+Z deshace)"),
+        Text::new(move || {
+            let t = texto.get();
+            format!(
+                "{} palabras · {} caracteres",
+                t.split_whitespace().count(),
+                t.chars().count()
+            )
+        })
+        .font(Font::caption())
+        .foreground(Color::SECONDARY),
+    ))
+    .alignment(HorizontalAlignment::Leading)
+    .spacing(6.0)
+    .padding(16)
 }

@@ -10,3 +10,4 @@ winit = "0.30"
 rustui-core.workspace = true
 rustui-render.workspace = true
 accesskit_winit = "0.34"
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }

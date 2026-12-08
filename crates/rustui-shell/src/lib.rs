@@ -64,10 +64,13 @@ impl WindowState {
     }
 
     fn pointer(&mut self, kind: PointerKind) {
+        // El reloj se usa para reconocer dobles y triples clics.
+        self.ui.set_time(self.started.elapsed().as_secs_f64());
         let event = PointerEvent {
             kind,
             pos: self.cursor,
             modifiers: self.modifiers,
+            clicks: 1,
         };
         self.ui.pointer(event);
         self.after_event();
@@ -144,7 +147,10 @@ impl ApplicationHandler<AccessKitEvent> for Shell {
             .take()
             .expect("la vista raíz ya fue construida"))();
         let theme = Theme::for_scheme(scheme_of(window.theme()));
-        let ui = Ui::new(root, theme);
+        let mut ui = Ui::new(root, theme);
+        if let Some(clipboard) = SystemClipboard::new() {
+            ui.set_clipboard(clipboard);
+        }
         let debug_events = std::env::var_os("RUSTUI_DEBUG_EVENTS").is_some();
         let mut state = WindowState {
             window,
@@ -334,4 +340,32 @@ pub fn run<V: View>(config: WindowConfig, root: impl FnOnce() -> V + 'static) {
     event_loop
         .run_app(&mut shell)
         .expect("error en el bucle de eventos");
+}
+
+/// Portapapeles del sistema (X11 o Wayland). Si no está disponible se queda el de
+/// memoria de `Ui`, que funciona dentro de la propia app.
+struct SystemClipboard(arboard::Clipboard);
+
+impl SystemClipboard {
+    fn new() -> Option<Self> {
+        match arboard::Clipboard::new() {
+            Ok(c) => Some(Self(c)),
+            Err(e) => {
+                eprintln!("rustui: portapapeles del sistema no disponible: {e}");
+                None
+            }
+        }
+    }
+}
+
+impl rustui_core::clipboard::Clipboard for SystemClipboard {
+    fn get(&mut self) -> Option<String> {
+        self.0.get_text().ok()
+    }
+
+    fn set(&mut self, text: String) {
+        if let Err(e) = self.0.set_text(text) {
+            eprintln!("rustui: no se pudo copiar al portapapeles: {e}");
+        }
+    }
 }

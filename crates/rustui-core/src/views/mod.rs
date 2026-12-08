@@ -14,3 +14,4 @@ pub mod shape;
 pub mod stack;
 pub mod tabs;
 pub mod text;
+pub mod text_input;

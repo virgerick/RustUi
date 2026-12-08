@@ -139,7 +139,7 @@ impl Ui {
             r.x0,
             r.y0
         );
-        let mut layout = self.text.build(&label, 11.0, 500.0);
+        let mut layout = self.text.borrow_mut().build(&label, 11.0, 500.0);
         layout.break_all_lines(Some((self.size.width - 12.0).max(40.0) as f32));
         let (w, h) = (layout.width() as f64 + 12.0, layout.height() as f64 + 8.0);
         // Debajo del nodo si cabe; si no, encima. Dentro de la ventana.

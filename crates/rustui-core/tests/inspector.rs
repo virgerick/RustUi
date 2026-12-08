@@ -31,6 +31,7 @@ fn inspector_toggles_and_describes_node_under_pointer() {
         kind: PointerKind::Move,
         pos: c,
         modifiers: Modifiers::default(),
+        clicks: 1,
     });
     assert!(ui.needs_redraw());
     let mut scene = rustui_render::Scene::new();

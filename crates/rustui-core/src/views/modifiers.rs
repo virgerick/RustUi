@@ -333,6 +333,35 @@ impl Widget for ColorSchemeWidget {
     }
 }
 
+/// Ver [`crate::ViewExt::fixed_size`].
+pub struct FixedSize<V> {
+    pub(crate) content: V,
+}
+
+impl<V: View> View for FixedSize<V> {
+    fn build(self, cx: &mut BuildCx) -> NodeId {
+        let child = self.content.build(cx);
+        cx.add(FixedSizeWidget, vec![child])
+    }
+}
+
+struct FixedSizeWidget;
+
+impl Widget for FixedSizeWidget {
+    fn measure(&mut self, cx: &mut LayoutCx, _proposal: Proposal) -> Size {
+        cx.measure_child(0, Proposal::new(None, None))
+    }
+
+    fn place(&mut self, cx: &mut LayoutCx, rect: Rect) {
+        let ideal = cx.measure_child(0, Proposal::new(None, None));
+        cx.place_child(0, align_in(rect, ideal, 0.5, 0.5));
+    }
+
+    fn debug_name(&self) -> &'static str {
+        "FixedSize"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::resolve_dim;

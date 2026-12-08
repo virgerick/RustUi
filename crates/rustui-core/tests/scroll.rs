@@ -96,6 +96,7 @@ fn thumb_drag_scrolls() {
             kind,
             pos,
             modifiers: Modifiers::default(),
+            clicks: 1,
         });
         ui.update();
     }

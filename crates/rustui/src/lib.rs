@@ -102,7 +102,7 @@ pub mod prelude {
         Color, ContentMode, Divider, Edge, Font, ForEach, Grid, GridItem, GridRow, HStack,
         HorizontalAlignment, Image, Insets, LazyVGrid, LazyVStack, NavigationLink, NavigationPath,
         NavigationSplitView, NavigationStack, Rectangle, RoundedRectangle, ScrollView, Slider,
-        Spacer, TabView, Text, TextField, Toggle, ToggleStyle, Transition, VStack,
+        Spacer, TabView, Text, TextEditor, TextField, Toggle, ToggleStyle, Transition, VStack,
         VerticalAlignment, View, ViewExt, ZStack, dyn_view, when, with_animation,
     };
     pub use rustui_reactive::{

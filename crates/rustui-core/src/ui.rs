@@ -1,6 +1,7 @@
 //! [`Ui`]: dueño del árbol de nodos. Recibe eventos, aplica actualizaciones reactivas,
 //! hace layout y pinta. Es independiente de la ventana (útil para pruebas headless).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use rustui_reactive::{Scope, batch};
@@ -40,7 +41,10 @@ impl Widget for RootWidget {
 
 pub struct Ui {
     pub(crate) tree: Tree,
-    pub(crate) text: TextSystem,
+    pub(crate) text: Rc<RefCell<TextSystem>>,
+    clipboard: Rc<RefCell<Box<dyn crate::clipboard::Clipboard>>>,
+    /// Último clic: (tiempo, posición, cuenta) para detectar dobles y triples clics.
+    last_click: Option<(f64, Point, u8)>,
     pub(crate) window_root: NodeId,
     content_root: NodeId,
     scope: Scope,
@@ -86,7 +90,11 @@ impl Ui {
         tree.node_mut(window_root).children = vec![content_root];
         Self {
             tree,
-            text: TextSystem::default(),
+            text: Default::default(),
+            clipboard: Rc::new(RefCell::new(Box::new(
+                crate::clipboard::MemoryClipboard::default(),
+            ))),
+            last_click: None,
             window_root,
             content_root,
             scope,
@@ -228,7 +236,8 @@ impl Ui {
 
     fn layout(&mut self) {
         let (root, size) = (self.window_root, self.size);
-        let text = &mut self.text;
+        let mut text = self.text.borrow_mut();
+        let text = &mut *text;
         let rect = Rect::from_origin_size(Point::ZERO, size);
         let updates = &self.updates;
         let inherited = crate::widget::Inherited {
@@ -460,7 +469,7 @@ impl Ui {
         f: impl FnOnce(&mut dyn Widget, &mut EventCx) -> R,
     ) -> R {
         let rect = self.tree.node(id).rect;
-        let mut cx = EventCx::new(rect);
+        let mut cx = EventCx::new(rect, self.text.clone(), self.clipboard.clone());
         let r = self.tree.with_widget(id, |w, _| f(w, &mut cx));
         self.finish_event(cx);
         r
@@ -551,8 +560,23 @@ impl Ui {
     }
 
     /// Evento de puntero (posición en unidades lógicas).
-    pub fn pointer(&mut self, event: PointerEvent) {
+    pub fn pointer(&mut self, mut event: PointerEvent) {
         self.pointer = Some(event.pos);
+        event.clicks = match (event.kind, self.last_click) {
+            (PointerKind::Down, last) => {
+                let now = self.animator_now();
+                let count = match last {
+                    Some((t, p, n)) if now - t < 0.5 && (p - event.pos).hypot() < 4.0 => {
+                        n.saturating_add(1)
+                    }
+                    _ => 1,
+                };
+                self.last_click = Some((now, event.pos, count));
+                count
+            }
+            (_, Some((_, _, n))) => n,
+            (_, None) => 1,
+        };
         if self.inspector.enabled {
             self.needs_paint = true;
         }
@@ -604,6 +628,20 @@ impl Ui {
         }
     }
 
+    fn animator_now(&self) -> f64 {
+        self.animator.now()
+    }
+
+    /// Pone texto en el portapapeles (útil en pruebas).
+    pub fn set_clipboard_text(&mut self, text: &str) {
+        self.clipboard.borrow_mut().set(text.to_owned());
+    }
+
+    /// Instala el portapapeles (la plataforma pone el del sistema).
+    pub fn set_clipboard(&mut self, clipboard: impl crate::clipboard::Clipboard + 'static) {
+        *self.clipboard.borrow_mut() = Box::new(clipboard);
+    }
+
     /// Pulsación de tecla (o texto confirmado por el IME).
     pub fn key(&mut self, event: KeyEvent) {
         if self.inspector_key(&event) {
@@ -644,6 +682,7 @@ impl Ui {
                 kind,
                 pos: p,
                 modifiers: Modifiers::default(),
+                clicks: 1,
             });
         }
         self.update();
@@ -669,6 +708,16 @@ impl Ui {
         self.update();
     }
 
+    /// Presiona una tecla con modificadores (p. ej. Ctrl+C); útil en pruebas.
+    pub fn press_with(&mut self, key: Key, modifiers: Modifiers) {
+        self.key(KeyEvent {
+            key,
+            text: None,
+            modifiers,
+        });
+        self.update();
+    }
+
     /// Rectángulo (en unidades lógicas) del nodo; útil en pruebas.
     pub fn rect_of(&self, id: NodeId) -> Rect {
         self.tree.node(id).rect
@@ -687,6 +736,20 @@ impl Ui {
     pub fn widget<W: Widget>(&self, id: NodeId) -> Option<&W> {
         let w: &dyn std::any::Any = self.tree.node(id).widget.as_deref()?;
         w.downcast_ref::<W>()
+    }
+
+    /// Modifica el widget de un nodo (si es de tipo `W`) y repinta; útil en pruebas.
+    pub fn widget_mut<W: Widget>(&mut self, id: NodeId, f: impl FnOnce(&mut W)) {
+        let w: Option<&mut dyn std::any::Any> = self
+            .tree
+            .node_mut(id)
+            .widget
+            .as_deref_mut()
+            .map(|w| w as &mut dyn std::any::Any);
+        if let Some(w) = w.and_then(|w| w.downcast_mut::<W>()) {
+            f(w);
+            self.needs_paint = true;
+        }
     }
 
     /// Hijos de un nodo; útil en pruebas.

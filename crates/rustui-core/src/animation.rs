@@ -429,6 +429,10 @@ pub(crate) struct Animator {
 }
 
 impl Animator {
+    pub(crate) fn now(&self) -> f64 {
+        self.now
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         !self.motions.is_empty() || !self.appearing.is_empty() || !self.ghosts.is_empty()
     }

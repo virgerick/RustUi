@@ -144,6 +144,12 @@ pub trait ViewExt: View + Sized {
         OnTap::new(self, Rc::new(action))
     }
 
+    /// Usa el tamaño ideal de la vista sin importar lo que se le proponga (un texto no
+    /// se parte en líneas). Puede salirse del espacio disponible.
+    fn fixed_size(self) -> crate::views::modifiers::FixedSize<Self> {
+        crate::views::modifiers::FixedSize { content: self }
+    }
+
     /// Pinta esta vista con el tema claro u oscuro, sin importar el de la ventana
     /// (útil en previews y capturas). Agrega `.background(Rectangle().fill(Color::BACKGROUND))`
     /// dentro si necesitas también el fondo del tema.

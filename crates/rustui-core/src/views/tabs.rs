@@ -86,6 +86,7 @@ impl View for TabView {
                 Button::with_label(
                     crate::views::text::Text::new(title.clone())
                         .foreground(Color::PRIMARY)
+                        .fixed_size()
                         .padding(Insets::symmetric(5.0, 14.0))
                         .background(fondo),
                     move || selected.set(i),

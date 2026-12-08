@@ -141,6 +141,20 @@ pub struct PointerEvent {
     pub kind: PointerKind,
     pub pos: Point,
     pub modifiers: Modifiers,
+    /// Clics seguidos en el mismo lugar (2 = doble clic). Lo calcula [`crate::Ui`];
+    /// al crear el evento basta con 1.
+    pub clicks: u8,
+}
+
+impl PointerEvent {
+    pub fn new(kind: PointerKind, pos: Point) -> Self {
+        Self {
+            kind,
+            pos,
+            modifiers: Modifiers::default(),
+            clicks: 1,
+        }
+    }
 }
 
 /// Teclas con nombre que el framework entiende; el resto llega como texto.
@@ -809,16 +823,34 @@ pub struct EventCx {
     pub(crate) actions: Vec<Box<dyn FnOnce()>>,
     pub(crate) needs_layout: bool,
     pub(crate) needs_paint: bool,
+    text: Rc<RefCell<TextSystem>>,
+    clipboard: Rc<RefCell<Box<dyn crate::clipboard::Clipboard>>>,
 }
 
 impl EventCx {
-    pub(crate) fn new(rect: Rect) -> Self {
+    pub(crate) fn new(
+        rect: Rect,
+        text: Rc<RefCell<TextSystem>>,
+        clipboard: Rc<RefCell<Box<dyn crate::clipboard::Clipboard>>>,
+    ) -> Self {
         Self {
             rect,
             actions: Vec::new(),
             needs_layout: false,
             needs_paint: false,
+            text,
+            clipboard,
         }
+    }
+
+    /// Sistema de texto, para conformar texto durante un evento.
+    pub fn text_system(&self) -> std::cell::RefMut<'_, TextSystem> {
+        self.text.borrow_mut()
+    }
+
+    /// Portapapeles del sistema (o el de memoria en pruebas).
+    pub fn clipboard(&self) -> std::cell::RefMut<'_, Box<dyn crate::clipboard::Clipboard>> {
+        self.clipboard.borrow_mut()
     }
 
     /// Ejecuta `f` al terminar el evento (fuera de cualquier préstamo del árbol).
