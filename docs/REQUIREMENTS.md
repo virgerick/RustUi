@@ -1,7 +1,7 @@
 # RustUi — Documento de Requerimientos
 
 > Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
-> Estado: **v0.11** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
+> Estado: **v0.12** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
 
 ---
 
@@ -456,7 +456,7 @@ Pendiente:
 ### Fase 3, primera parte (pintar sin ventana)
 
 - **`OffscreenRenderer`** (rustui-render): el mismo renderer vello/wgpu de la app, pero sobre una textura en memoria cuyos píxeles se leen de vuelta. Necesita GPU o un Vulkan por software (lavapipe en CI).
-- **`Image`**: RGBA8 con `save_png`/`load_png`, `pixel(x, y)` y `diff(&esperada, tolerancia)` con imagen de diferencias.
+- **`Bitmap`**: RGBA8 con `save_png`/`load_png`, `pixel(x, y)` y `diff(&esperada, tolerancia)` con imagen de diferencias.
 - **`Ui::render_image(renderer, escala)`**: actualiza, pinta y devuelve la ventana completa como imagen.
 - **`rustui::testing`**:
   - `render(vista, Snapshot::new(w, h).scale(2.0).dark())` y `render_ui(&mut ui, escala)`.
@@ -471,6 +471,22 @@ Pendiente:
 Pendiente:
 - Renderizado por CPU para máquinas sin GPU.
 - Ajustar la tolerancia de las snapshots por prueba.
+
+### Fase 3, segunda parte (imágenes)
+
+- **Vista `Image`**:
+  - Orígenes: `Image::file(ruta)`, `Image::bytes(include_bytes!(...))` e `Image::bitmap(Bitmap)`.
+  - Formatos PNG, JPEG, WebP y GIF (primer cuadro), detectados por el contenido. Cada imagen se decodifica una sola vez (caché por ruta o por bytes; `clear_image_cache()`).
+  - Tamaño natural por defecto (1 píxel = 1 punto). `.resizable()` estira; `.scaled_to_fit()` cabe sin deformar; `.scaled_to_fill()` cubre el espacio y recorta lo que sobra.
+  - `.corner_radius(r)` e `.interpolation(Interpolation::None)` para pixel art.
+  - Si la imagen no carga, se ve un recuadro de reemplazo y el error se informa una vez por stderr.
+  - Accesibilidad: rol `Image` con `.label("…")`; `.decorative()` la oculta a lectores de pantalla.
+- **`Bitmap`** (antes `rustui_render::Image`): `decode(bytes)` y `load(ruta)` para cualquier formato.
+- **Ejemplo `galeria`**: cuadrícula de miniaturas recortadas y detalle con la foto entera. Verificado en ventana real vía AT-SPI con capturas.
+
+Pendiente:
+- Carga asíncrona de archivos grandes y desde URL (`AsyncImage`).
+- Imágenes @2x según la escala de la pantalla, íconos vectoriales (SVG o símbolos) y GIF animado.
 
 ## 9. Criterios de aceptación del MVP
 - [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.

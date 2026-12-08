@@ -249,7 +249,7 @@ impl Ui {
         &mut self,
         renderer: &mut rustui_render::OffscreenRenderer,
         scale: f64,
-    ) -> Result<rustui_render::Image, rustui_render::Error> {
+    ) -> Result<rustui_render::Bitmap, rustui_render::Error> {
         self.update();
         let mut scene = Scene::new();
         self.paint(&mut scene, scale);

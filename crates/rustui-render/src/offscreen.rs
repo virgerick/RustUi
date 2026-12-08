@@ -5,7 +5,7 @@ use vello::util::RenderContext;
 use vello::wgpu;
 use vello::{AaConfig, Renderer, RendererOptions, Scene};
 
-use crate::image::Image;
+use crate::bitmap::Bitmap;
 use crate::{Color, Error};
 
 /// Renderizador a imagen. Crearlo es caro (inicializa la GPU): reutilízalo.
@@ -43,7 +43,7 @@ impl OffscreenRenderer {
         width: u32,
         height: u32,
         base: Color,
-    ) -> Result<Image, Error> {
+    ) -> Result<Bitmap, Error> {
         let (width, height) = (width.max(1), height.max(1));
         let handle = &self.context.devices[self.dev_id];
         let (device, queue) = (&handle.device, &handle.queue);
@@ -117,6 +117,6 @@ impl OffscreenRenderer {
         }
         drop(data);
         buffer.unmap();
-        Ok(Image::new(width, height, pixels))
+        Ok(Bitmap::new(width, height, pixels))
     }
 }

@@ -37,8 +37,8 @@ fn render_all_writes_light_and_dark_pngs() {
     let dir = std::env::temp_dir().join(format!("rustui-previews-{}", std::process::id()));
     let paths = rustui::preview::render_all(&dir, 240.0, 120.0).unwrap();
     assert_eq!(paths.len(), 4);
-    let claro = rustui::render::Image::load_png(dir.join("botones.claro.png")).unwrap();
-    let oscuro = rustui::render::Image::load_png(dir.join("botones.oscuro.png")).unwrap();
+    let claro = rustui::render::Bitmap::load_png(dir.join("botones.claro.png")).unwrap();
+    let oscuro = rustui::render::Bitmap::load_png(dir.join("botones.oscuro.png")).unwrap();
     assert_eq!((claro.width, claro.height), (480, 240));
     assert!(claro.pixel(2, 2)[0] > 200 && oscuro.pixel(2, 2)[0] < 50);
     std::fs::remove_dir_all(&dir).unwrap();

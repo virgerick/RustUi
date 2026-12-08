@@ -4,6 +4,7 @@ pub mod button;
 pub mod controls;
 pub mod dynamic;
 pub mod grid;
+pub mod image;
 pub mod lazy;
 pub mod modifiers;
 pub mod navigation;

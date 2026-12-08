@@ -1,19 +1,19 @@
-//! Imágenes RGBA8 en memoria: PNG y comparación con tolerancia (snapshot tests).
+//! Mapas de bits RGBA8 en memoria: PNG y comparación con tolerancia (snapshot tests).
 
 use std::io;
 use std::path::Path;
 
 /// Imagen RGBA de 8 bits por canal, filas de arriba abajo.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Image {
+pub struct Bitmap {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
 }
 
-impl std::fmt::Debug for Image {
+impl std::fmt::Debug for Bitmap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Image({}×{})", self.width, self.height)
+        write!(f, "Bitmap({}×{})", self.width, self.height)
     }
 }
 
@@ -26,7 +26,7 @@ pub struct Diff {
     /// Mayor diferencia en un canal (0–255).
     pub max_delta: u8,
     /// Imagen que marca en rojo los píxeles distintos sobre la esperada atenuada.
-    pub visual: Image,
+    pub visual: Bitmap,
 }
 
 impl Diff {
@@ -35,7 +35,7 @@ impl Diff {
     }
 }
 
-impl Image {
+impl Bitmap {
     pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Self {
         assert_eq!(
             pixels.len(),
@@ -55,52 +55,55 @@ impl Image {
         self.pixels[i..i + 4].try_into().unwrap()
     }
 
+    /// Guarda como PNG (crea las carpetas que falten).
     pub fn save_png(&self, path: impl AsRef<Path>) -> io::Result<()> {
         if let Some(dir) = path.as_ref().parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let file = io::BufWriter::new(std::fs::File::create(path)?);
-        let mut enc = png::Encoder::new(file, self.width, self.height);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut w = enc.write_header().map_err(io::Error::other)?;
-        w.write_image_data(&self.pixels).map_err(io::Error::other)?;
-        w.finish().map_err(io::Error::other)
+        image::save_buffer_with_format(
+            path,
+            &self.pixels,
+            self.width,
+            self.height,
+            image::ExtendedColorType::Rgba8,
+            image::ImageFormat::Png,
+        )
+        .map_err(io::Error::other)
     }
 
+    /// Lee un PNG (alias de [`Bitmap::load`], para las capturas).
     pub fn load_png(path: impl AsRef<Path>) -> io::Result<Self> {
-        let file = io::BufReader::new(std::fs::File::open(path)?);
-        let mut dec = png::Decoder::new(file);
-        dec.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
-        let mut reader = dec.read_info().map_err(io::Error::other)?;
-        let mut buf = vec![
-            0;
-            reader
-                .output_buffer_size()
-                .ok_or_else(|| io::Error::other("PNG demasiado grande"))?
-        ];
-        let info = reader.next_frame(&mut buf).map_err(io::Error::other)?;
-        buf.truncate(info.buffer_size());
-        let pixels = match info.color_type {
-            png::ColorType::Rgba => buf,
-            png::ColorType::GrayscaleAlpha => buf
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .flat_map(|&[l, a]| [l, l, l, a])
-                .collect(),
-            other => {
-                return Err(io::Error::other(format!(
-                    "formato PNG no soportado: {other:?}"
-                )));
-            }
-        };
-        Ok(Self::new(info.width, info.height, pixels))
+        Self::load(path)
+    }
+
+    /// Lee y decodifica un archivo PNG, JPEG, WebP o GIF (primer cuadro).
+    pub fn load(path: impl AsRef<Path>) -> io::Result<Self> {
+        Self::decode(&std::fs::read(path)?)
+    }
+
+    /// Decodifica bytes PNG, JPEG, WebP o GIF; el formato se detecta por el contenido.
+    pub fn decode(bytes: &[u8]) -> io::Result<Self> {
+        let img = image::load_from_memory(bytes)
+            .map_err(io::Error::other)?
+            .into_rgba8();
+        let (width, height) = img.dimensions();
+        Ok(Self::new(width, height, img.into_raw()))
+    }
+
+    /// Convierte a la imagen que dibuja vello (alfa no premultiplicado).
+    pub fn into_image_data(self) -> vello::peniko::ImageData {
+        vello::peniko::ImageData {
+            data: vello::peniko::Blob::new(std::sync::Arc::new(self.pixels)),
+            format: vello::peniko::ImageFormat::Rgba8,
+            alpha_type: vello::peniko::ImageAlphaType::Alpha,
+            width: self.width,
+            height: self.height,
+        }
     }
 
     /// Compara con `expected`; un píxel difiere si algún canal se aleja más de
     /// `tolerance`. `None` si los tamaños no coinciden.
-    pub fn diff(&self, expected: &Image, tolerance: u8) -> Option<Diff> {
+    pub fn diff(&self, expected: &Bitmap, tolerance: u8) -> Option<Diff> {
         if (self.width, self.height) != (expected.width, expected.height) {
             return None;
         }
@@ -130,7 +133,7 @@ impl Image {
             differing,
             total: (self.width * self.height) as usize,
             max_delta,
-            visual: Image::new(self.width, self.height, visual),
+            visual: Bitmap::new(self.width, self.height, visual),
         })
     }
 }

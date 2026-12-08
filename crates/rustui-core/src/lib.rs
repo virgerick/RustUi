@@ -23,6 +23,7 @@ pub use views::button::{Button, ButtonStyle};
 pub use views::controls::{Slider, TextField, Toggle, ToggleStyle};
 pub use views::dynamic::{ForEach, dyn_view, when};
 pub use views::grid::{Grid, GridItem, GridRow};
+pub use views::image::{ContentMode, Image, Interpolation};
 pub use views::lazy::{LazyVGrid, LazyVStack};
 pub use views::navigation::{NavigationLink, NavigationPath, NavigationSplitView, NavigationStack};
 pub use views::presentation::{Alert, ButtonRole};

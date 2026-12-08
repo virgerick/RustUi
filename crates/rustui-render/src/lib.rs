@@ -76,10 +76,10 @@ pub fn draw_text(scene: &mut Scene, layout: &TextLayout, transform: Affine, colo
     }
 }
 
-pub mod image;
+pub mod bitmap;
 pub mod offscreen;
 
-pub use image::{Diff, Image};
+pub use bitmap::{Bitmap, Diff};
 pub use offscreen::OffscreenRenderer;
 
 /// Error al inicializar o usar la GPU.

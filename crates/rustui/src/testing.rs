@@ -19,7 +19,7 @@ use std::sync::Mutex;
 
 use rustui_core::{ColorScheme, Theme, Ui, View};
 use rustui_render::kurbo::Size;
-use rustui_render::{Image, OffscreenRenderer};
+use rustui_render::{Bitmap, OffscreenRenderer};
 
 /// Opciones de renderizado de una captura.
 #[derive(Clone, Copy, Debug)]
@@ -72,14 +72,14 @@ fn with_renderer<R>(f: impl FnOnce(&mut OffscreenRenderer) -> R) -> R {
 }
 
 /// Construye `view`, lo distribuye y lo renderiza a imagen.
-pub fn render(view: impl View, options: Snapshot) -> Image {
+pub fn render(view: impl View, options: Snapshot) -> Bitmap {
     let mut ui = Ui::new(view, Theme::for_scheme(options.scheme));
     ui.set_size(Size::new(options.width, options.height));
     render_ui(&mut ui, options.scale)
 }
 
 /// Renderiza un `Ui` ya existente (p. ej. después de simular clics).
-pub fn render_ui(ui: &mut Ui, scale: f64) -> Image {
+pub fn render_ui(ui: &mut Ui, scale: f64) -> Bitmap {
     with_renderer(|r| ui.render_image(r, scale)).expect("error al renderizar")
 }
 
@@ -97,7 +97,7 @@ fn manifest_dir() -> PathBuf {
 /// Compara `image` con `tests/snapshots/<name>.png` del crate que ejecuta la prueba.
 /// Si no existe (o con `RUSTUI_UPDATE_SNAPSHOTS=1`) la guarda y pasa.
 #[track_caller]
-pub fn assert_snapshot(name: &str, image: &Image) {
+pub fn assert_snapshot(name: &str, image: &Bitmap) {
     let root = manifest_dir();
     let path = root.join("tests/snapshots").join(format!("{name}.png"));
     let update = std::env::var_os("RUSTUI_UPDATE_SNAPSHOTS").is_some();
@@ -108,7 +108,7 @@ pub fn assert_snapshot(name: &str, image: &Image) {
         eprintln!("rustui: captura guardada en {}", path.display());
         return;
     }
-    let expected = Image::load_png(&path)
+    let expected = Bitmap::load_png(&path)
         .unwrap_or_else(|e| panic!("no se pudo leer {}: {e}", path.display()));
     let out = target_dir(&root).join("rustui-snapshots");
     let actual = out.join(format!("{name}.actual.png"));
