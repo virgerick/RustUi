@@ -24,11 +24,12 @@ pub use views::controls::{Slider, TextField, Toggle, ToggleStyle};
 pub use views::dynamic::{ForEach, dyn_view, when};
 pub use views::grid::{Grid, GridItem, GridRow};
 pub use views::lazy::{LazyVGrid, LazyVStack};
-pub use views::navigation::{NavigationLink, NavigationPath, NavigationStack};
+pub use views::navigation::{NavigationLink, NavigationPath, NavigationSplitView, NavigationStack};
 pub use views::presentation::{Alert, ButtonRole};
 pub use views::scroll::ScrollView;
 pub use views::shape::{Capsule, Circle, Rectangle, RoundedRectangle, Shape};
 pub use views::stack::{Divider, HStack, Spacer, VStack, ZStack};
+pub use views::tabs::TabView;
 pub use views::text::{IntoText, Text};
 pub use widget::{
     Axis, BuildCx, CursorShape, EventCx, Key, KeyEvent, LayoutCx, Modifiers, NodeId, PaintCx,

@@ -99,10 +99,10 @@ pub mod prelude {
     pub use rustui_core::{
         Alert, Alignment, Animation, AnyView, Button, ButtonRole, ButtonStyle, Capsule, Circle,
         Color, Divider, Edge, Font, ForEach, Grid, GridItem, GridRow, HStack, HorizontalAlignment,
-        Insets, LazyVGrid, LazyVStack, NavigationLink, NavigationPath, NavigationStack, Rectangle,
-        RoundedRectangle, ScrollView, Slider, Spacer, Text, TextField, Toggle, ToggleStyle,
-        Transition, VStack, VerticalAlignment, View, ViewExt, ZStack, dyn_view, when,
-        with_animation,
+        Insets, LazyVGrid, LazyVStack, NavigationLink, NavigationPath, NavigationSplitView,
+        NavigationStack, Rectangle, RoundedRectangle, ScrollView, Slider, Spacer, TabView, Text,
+        TextField, Toggle, ToggleStyle, Transition, VStack, VerticalAlignment, View, ViewExt,
+        ZStack, dyn_view, when, with_animation,
     };
     pub use rustui_reactive::{
         Binding, Memo, Observable, ObservableModel, Signal, batch, effect, memo, on_cleanup, state,

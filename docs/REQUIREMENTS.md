@@ -1,7 +1,7 @@
 # RustUi — Documento de Requerimientos
 
 > Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
-> Estado: **v0.9** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
+> Estado: **v0.10** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
 
 ---
 
@@ -434,6 +434,24 @@ Pendiente de herramientas:
 - Inspector: panel con el árbol navegable, contador de repintados y tiempos por cuadro.
 - Previews: alternar tema y tamaño dentro del navegador, y recarga en caliente (RF-D03).
 - Snapshot tests de imagen (RF-D04): requieren renderizado sin ventana (CPU o textura GPU).
+
+### Fase 2, sexta parte (`TabView` y `NavigationSplitView`)
+
+- **RF-N03 `TabView`**:
+  - `TabView::new().tab("Título", || vista)`, con `.selection(Signal<usize>)` opcional.
+  - Barra segmentada arriba. Todas las pestañas viven y conservan su estado; solo la elegida se ve y recibe eventos.
+  - Ctrl/Cmd+1…9 cambia de pestaña.
+  - Accesibilidad: `TabList`, `Tab` con estado seleccionado y `TabPanel`.
+- **RF-N02 `NavigationSplitView`**:
+  - Barra lateral (fondo `FILL`, ancho configurable) + divisor + detalle.
+  - `.sidebar_visible(Signal<bool>)` la pliega; plegada sigue viva y oculta, y con `with_animation` el detalle se desliza.
+  - El navegador de previews ahora la usa.
+- **Accesibilidad**: modificadores `.accessibility_role(Role)` y `.accessibility_selected(|| bool)` para controles propios.
+- **Ejemplo `pestanas`**: verificado vía AT-SPI con capturas; el contador conserva su valor al volver de otra pestaña.
+
+Pendiente:
+- `TabView` con la barra abajo o con íconos, y construcción perezosa de pestañas.
+- `NavigationSplitView` de tres columnas y plegado automático en ventanas angostas.
 
 ## 9. Criterios de aceptación del MVP
 - [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.

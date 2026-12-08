@@ -11,4 +11,5 @@ pub mod presentation;
 pub mod scroll;
 pub mod shape;
 pub mod stack;
+pub mod tabs;
 pub mod text;

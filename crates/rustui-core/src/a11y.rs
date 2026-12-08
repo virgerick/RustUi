@@ -10,11 +10,15 @@ use crate::views::text::TextWidget;
 use crate::widget::{BuildCx, LayoutCx, NodeId, Proposal, Widget};
 
 /// Propiedades que un modificador impone al siguiente nodo accesible.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct A11yOverride {
     pub label: Option<String>,
     pub hint: Option<String>,
     pub hidden: bool,
+    /// Rol en lugar del que declara el widget (controles propios).
+    pub role: Option<Role>,
+    /// Estado "seleccionado" (pestañas, filas de una lista), evaluado en cada envío.
+    pub selected: Option<std::rc::Rc<dyn Fn() -> bool>>,
 }
 
 /// Vista con sobrescrituras de accesibilidad (ver [`crate::ViewExt::accessibility_label`]).
@@ -47,7 +51,7 @@ impl Widget for AccessibilityWidget {
 fn label_from_contents(role: Role) -> bool {
     matches!(
         role,
-        Role::Button | Role::CheckBox | Role::Switch | Role::Link | Role::MenuItem
+        Role::Button | Role::CheckBox | Role::Switch | Role::Link | Role::MenuItem | Role::Tab
     )
 }
 
@@ -110,13 +114,18 @@ impl Ui {
                 let mut m = pending.cloned().unwrap_or_default();
                 m.label = o.label.clone().or(m.label);
                 m.hint = o.hint.clone().or(m.hint);
+                m.role = o.role.or(m.role);
+                m.selected = o.selected.clone().or(m.selected);
                 merged = m;
                 Some(&merged)
             }
             None => pending,
         };
 
-        let Some(role) = widget.a11y_role() else {
+        let Some(role) = widget
+            .a11y_role()
+            .map(|r| pending.and_then(|o| o.role).unwrap_or(r))
+        else {
             for &c in &node.children {
                 self.collect_a11y(c, scale, pending, nodes, parent_children);
             }
@@ -171,6 +180,9 @@ impl Ui {
             }
             if let Some(hint) = &o.hint {
                 a.set_description(hint.as_str());
+            }
+            if let Some(selected) = &o.selected {
+                a.set_selected(selected());
             }
         }
         nodes.push((id.to_a11y(), a));

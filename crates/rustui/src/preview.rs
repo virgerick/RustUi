@@ -7,8 +7,8 @@
 //!   que se puede llamar desde `#[test]`.
 
 use rustui_core::{
-    AnyView, Button, ButtonStyle, Color, Divider, Font, ForEach, HStack, Insets, ScrollView, Text,
-    Theme, Ui, VStack, View, ViewExt, dyn_view,
+    AnyView, Button, ButtonStyle, Color, Divider, Font, ForEach, Insets, ScrollView, Text, Theme,
+    Ui, VStack, View, ViewExt, dyn_view,
 };
 use rustui_reactive::state;
 use rustui_render::kurbo::Size;
@@ -148,18 +148,9 @@ fn browser(previews: Vec<&'static Preview>, start: usize) -> impl View {
         .padding(16)
     });
 
-    HStack::new((
-        sidebar
-            .padding(8)
-            .frame()
-            .width(240.0)
-            .max_height(f64::INFINITY)
-            .background(rustui_core::Rectangle().fill(Color::FILL)),
-        Divider,
-        detail,
-    ))
-    .spacing(0.0)
-    .boxed()
+    rustui_core::NavigationSplitView::new(sidebar.padding(8), detail)
+        .sidebar_width(240.0)
+        .boxed()
 }
 
 /// `mi_app::vistas::tarjeta` → `vistas::tarjeta` (sin el crate).

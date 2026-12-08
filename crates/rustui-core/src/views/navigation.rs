@@ -381,3 +381,129 @@ impl<R: Clone + 'static> View for NavigationLink<R> {
         .build(cx)
     }
 }
+
+/// Barra lateral + detalle (como `NavigationSplitView` de SwiftUI). La barra lateral se
+/// puede plegar con [`NavigationSplitView::sidebar_visible`]; al plegarse conserva su
+/// estado (scroll, selección…).
+///
+/// ```ignore
+/// NavigationSplitView::new(lista_de_carpetas(sel), dyn_view(move || detalle(sel.get())))
+/// ```
+pub struct NavigationSplitView {
+    sidebar: AnyView,
+    detail: AnyView,
+    width: f64,
+    visible: Option<Signal<bool>>,
+}
+
+impl NavigationSplitView {
+    pub fn new(sidebar: impl View, detail: impl View) -> Self {
+        Self {
+            sidebar: sidebar.boxed(),
+            detail: detail.boxed(),
+            width: 240.0,
+            visible: None,
+        }
+    }
+
+    /// Ancho de la barra lateral.
+    pub fn sidebar_width(mut self, width: f64) -> Self {
+        self.width = width.max(0.0);
+        self
+    }
+
+    /// Señal que muestra/oculta la barra lateral (cámbiala dentro de `with_animation`
+    /// para animarlo).
+    pub fn sidebar_visible(mut self, visible: Signal<bool>) -> Self {
+        self.visible = Some(visible);
+        self
+    }
+}
+
+impl View for NavigationSplitView {
+    fn build(self, cx: &mut BuildCx) -> NodeId {
+        let visible = self.visible.unwrap_or_else(|| state(true));
+        let shown: Rc<dyn Fn() -> bool> =
+            Rc::new(move || !visible.is_alive() || visible.get_untracked());
+        let updater = cx.tree_updater();
+        rustui_reactive::effect(move || {
+            let _ = visible.get();
+            updater.update(|_| {});
+        });
+        let sidebar = Sidebar {
+            content: self
+                .sidebar
+                .frame()
+                .max_height(f64::INFINITY)
+                .background(crate::views::shape::Rectangle().fill(Color::FILL))
+                .boxed(),
+            width: self.width,
+            shown: shown.clone(),
+        };
+        HStack::new((
+            sidebar,
+            Sidebar {
+                content: Divider.boxed(),
+                width: 1.0,
+                shown,
+            },
+            self.detail.fill_max(crate::style::Alignment::CENTER),
+        ))
+        .spacing(0.0)
+        .build(cx)
+    }
+}
+
+/// Columna de ancho fijo que se reduce a 0 (y se oculta) cuando `shown` es falso.
+struct Sidebar {
+    content: AnyView,
+    width: f64,
+    shown: Rc<dyn Fn() -> bool>,
+}
+
+impl View for Sidebar {
+    fn build(self, cx: &mut BuildCx) -> NodeId {
+        let child = self.content.build(cx);
+        cx.add(
+            SidebarWidget {
+                width: self.width,
+                shown: self.shown,
+            },
+            vec![child],
+        )
+    }
+}
+
+struct SidebarWidget {
+    width: f64,
+    shown: Rc<dyn Fn() -> bool>,
+}
+
+impl Widget for SidebarWidget {
+    fn measure(&mut self, cx: &mut LayoutCx, proposal: Proposal) -> Size {
+        let h = proposal.height.unwrap_or(0.0);
+        if (self.shown)() {
+            let s = cx.measure_child(0, Proposal::new(Some(self.width), proposal.height));
+            Size::new(
+                self.width,
+                s.height.max(if h.is_finite() { h } else { 0.0 }),
+            )
+        } else {
+            Size::new(0.0, if h.is_finite() { h } else { 0.0 })
+        }
+    }
+
+    fn place(&mut self, cx: &mut LayoutCx, rect: Rect) {
+        if (self.shown)() {
+            cx.place_child(0, rect);
+        }
+    }
+
+    fn hidden(&self) -> bool {
+        !(self.shown)()
+    }
+
+    fn debug_name(&self) -> &'static str {
+        "Sidebar"
+    }
+}

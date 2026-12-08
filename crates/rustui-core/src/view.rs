@@ -223,6 +223,32 @@ pub trait ViewExt: View + Sized {
         }
     }
 
+    /// Rol que anuncian los lectores de pantalla, en lugar del del control
+    /// (p. ej. `Role::Tab` para un botón que actúa como pestaña).
+    fn accessibility_role(self, role: accesskit::Role) -> crate::a11y::Accessibility<Self> {
+        crate::a11y::Accessibility {
+            content: self,
+            props: crate::a11y::A11yOverride {
+                role: Some(role),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Estado "seleccionado" para los lectores de pantalla (se evalúa en cada envío).
+    fn accessibility_selected(
+        self,
+        selected: impl Fn() -> bool + 'static,
+    ) -> crate::a11y::Accessibility<Self> {
+        crate::a11y::Accessibility {
+            content: self,
+            props: crate::a11y::A11yOverride {
+                selected: Some(std::rc::Rc::new(selected)),
+                ..Default::default()
+            },
+        }
+    }
+
     /// Oculta la vista (y sus descendientes) a los lectores de pantalla; p. ej. decoraciones.
     fn accessibility_hidden(self) -> crate::a11y::Accessibility<Self> {
         crate::a11y::Accessibility {
