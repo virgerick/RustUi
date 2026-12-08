@@ -9,3 +9,4 @@ repository.workspace = true
 winit = "0.30"
 rustui-core.workspace = true
 rustui-render.workspace = true
+accesskit_winit = "0.34"

@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+accesskit = "0.25"
 rustui-reactive.workspace = true
 rustui-render.workspace = true
 

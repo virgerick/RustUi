@@ -38,23 +38,23 @@ impl Widget for RootWidget {
 }
 
 pub struct Ui {
-    tree: Tree,
+    pub(crate) tree: Tree,
     text: TextSystem,
-    window_root: NodeId,
+    pub(crate) window_root: NodeId,
     content_root: NodeId,
     scope: Scope,
     updates: UpdateQueue,
     theme: Theme,
     size: Size,
     needs_layout: bool,
-    needs_paint: bool,
+    pub(crate) needs_paint: bool,
     pointer: Option<Point>,
     hovered: Option<NodeId>,
     pressed: Option<NodeId>,
     captured: Option<NodeId>,
-    focused: Option<NodeId>,
+    pub(crate) focused: Option<NodeId>,
     /// El foco llegó por teclado: se dibuja el anillo de foco.
-    focus_visible: bool,
+    pub(crate) focus_visible: bool,
 }
 
 impl Ui {
@@ -371,7 +371,11 @@ impl Ui {
     }
 
     /// Ejecuta un handler de evento sobre el widget `id` y procesa sus efectos.
-    fn dispatch<R>(&mut self, id: NodeId, f: impl FnOnce(&mut dyn Widget, &mut EventCx) -> R) -> R {
+    pub(crate) fn dispatch<R>(
+        &mut self,
+        id: NodeId,
+        f: impl FnOnce(&mut dyn Widget, &mut EventCx) -> R,
+    ) -> R {
         let rect = self.tree.node(id).rect;
         let mut cx = EventCx::new(rect);
         let r = self.tree.with_widget(id, |w, _| f(w, &mut cx));
@@ -392,7 +396,7 @@ impl Ui {
         }
     }
 
-    fn run_tap(&mut self, id: NodeId) {
+    pub(crate) fn run_tap(&mut self, id: NodeId) {
         let action: Option<Rc<dyn Fn()>> = self
             .tree
             .node(id)

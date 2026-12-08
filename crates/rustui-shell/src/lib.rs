@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use accesskit_winit::{Event as AccessKitEvent, WindowEvent as AccessKitWindowEvent};
 use rustui_core::{
     ColorScheme, CursorShape, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, Theme, Ui, View,
 };
@@ -10,7 +11,7 @@ use rustui_render::{GpuRenderer, Scene};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Theme as WinitTheme, Window, WindowId};
 
@@ -32,12 +33,16 @@ struct WindowState {
     modifiers: Modifiers,
     cursor: Point,
     ime_allowed: bool,
+    /// Puente con los lectores de pantalla del sistema (AT-SPI, UIA, NSAccessibility).
+    accessibility: accesskit_winit::Adapter,
+    title: String,
 }
 
 struct Shell {
     config: WindowConfig,
     builder: Option<RootBuilder>,
     state: Option<WindowState>,
+    proxy: EventLoopProxy<AccessKitEvent>,
 }
 
 fn scheme_of(theme: Option<WinitTheme>) -> ColorScheme {
@@ -86,6 +91,14 @@ impl WindowState {
         self.request_redraw_if_needed();
     }
 
+    /// Envía el árbol de accesibilidad (solo si hay una tecnología de asistencia activa).
+    fn update_accessibility(&mut self) {
+        let scale = self.window.scale_factor();
+        let (ui, title) = (&self.ui, &self.title);
+        self.accessibility
+            .update_if_active(|| ui.accessibility_tree(scale, title));
+    }
+
     fn request_redraw_if_needed(&self) {
         if self.ui.needs_redraw() {
             self.window.request_redraw();
@@ -99,19 +112,27 @@ impl WindowState {
     }
 }
 
-impl ApplicationHandler for Shell {
+impl ApplicationHandler<AccessKitEvent> for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.state.is_some() {
             return;
         }
         let attrs = Window::default_attributes()
             .with_title(self.config.title.clone())
-            .with_inner_size(LogicalSize::new(self.config.size.0, self.config.size.1));
+            .with_inner_size(LogicalSize::new(self.config.size.0, self.config.size.1))
+            // AccessKit exige crear su adaptador antes de mostrar la ventana.
+            .with_visible(false);
         let window = Arc::new(
             event_loop
                 .create_window(attrs)
                 .expect("no se pudo crear la ventana"),
         );
+        let accessibility = accesskit_winit::Adapter::with_event_loop_proxy(
+            event_loop,
+            &window,
+            self.proxy.clone(),
+        );
+        window.set_visible(true);
         let size = window.inner_size();
         let renderer = GpuRenderer::new(window.clone(), size.width, size.height)
             .expect("no se pudo inicializar la GPU");
@@ -132,6 +153,8 @@ impl ApplicationHandler for Shell {
             modifiers: Modifiers::default(),
             cursor: Point::ZERO,
             ime_allowed: false,
+            accessibility,
+            title: self.config.title.clone(),
         };
         let logical = state.logical_size();
         state.ui.set_size(logical);
@@ -146,6 +169,7 @@ impl ApplicationHandler for Shell {
         if state.debug_events {
             eprintln!("rustui: {event:?}");
         }
+        state.accessibility.process_event(&state.window, &event);
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -219,10 +243,29 @@ impl ApplicationHandler for Shell {
                 if let Err(e) = state.renderer.render(&state.scene, bg) {
                     eprintln!("rustui: error al renderizar: {e}");
                 }
+                state.update_accessibility();
                 // Si el pintado dejó trabajo pendiente (p. ej. efectos), otro cuadro.
                 state.request_redraw_if_needed();
             }
             _ => {}
+        }
+    }
+
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AccessKitEvent) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        match event.window_event {
+            AccessKitWindowEvent::InitialTreeRequested => {
+                // Garantiza un layout antes de describir el árbol.
+                state.ui.update();
+                state.update_accessibility();
+            }
+            AccessKitWindowEvent::ActionRequested(request) => {
+                state.ui.accessibility_action(&request);
+                state.after_event();
+            }
+            AccessKitWindowEvent::AccessibilityDeactivated => {}
         }
     }
 }
@@ -251,8 +294,11 @@ fn translate_key(key: &WKey) -> Key {
 
 /// Abre una ventana con la vista que devuelve `root` y ejecuta el bucle de eventos.
 pub fn run<V: View>(config: WindowConfig, root: impl FnOnce() -> V + 'static) {
-    let event_loop = EventLoop::new().expect("no se pudo crear el bucle de eventos");
+    let event_loop = EventLoop::<AccessKitEvent>::with_user_event()
+        .build()
+        .expect("no se pudo crear el bucle de eventos");
     let mut shell = Shell {
+        proxy: event_loop.create_proxy(),
         config,
         builder: Some(Box::new(move || root().boxed())),
         state: None,

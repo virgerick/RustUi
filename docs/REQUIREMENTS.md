@@ -1,7 +1,7 @@
 # RustUi — Documento de Requerimientos
 
 > Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
-> Estado: **v0.3** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 implementada · Fase 1 en curso
+> Estado: **v0.4** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 implementada · Fase 1 en curso
 
 ---
 
@@ -316,7 +316,27 @@ Implementado en el workspace (`crates/`, `examples/contador`):
   - `LayoutCx` conoce el área visible heredada de los scrolls y puede construir nodos durante el layout.
   - `Ui::update` repite pases hasta que el layout se estabiliza.
 
+### Fase 1, cuarta parte (accesibilidad con AccessKit)
+
+- **Árbol de accesibilidad** generado desde el árbol de nodos, con estos roles:
+
+  | Widget | Rol |
+  |---|---|
+  | `Text` | `Label` |
+  | `Button` | `Button` |
+  | `Toggle` | `Switch` / `CheckBox`, con estado `toggled` |
+  | `TextField` | `TextInput`, con valor y placeholder |
+  | `Slider` | `Slider`, con valor, mínimo, máximo y paso |
+  | `ScrollView` | `ScrollView` |
+
+  Los contenedores de layout no se exponen: sus hijos se cuelgan del ancestro accesible más cercano. Botones y casillas toman su nombre del texto que contienen.
+- **Acciones de tecnologías de asistencia**: Click, Focus, Blur, ScrollIntoView, SetValue (texto y número), Increment y Decrement.
+- **Modificadores** (RF-X02): `.accessibility_label`, `.accessibility_hint` y `.accessibility_hidden`.
+- **Shell**: adaptador `accesskit_winit` (AT-SPI en Linux, UIA en Windows, NSAccessibility en macOS). El árbol se envía después de cada cuadro, solo si hay una tecnología de asistencia activa.
+- **`tools/a11y-check.sh`**: verifica una app contra AT-SPI real en un bus D-Bus privado, sin tocar la configuración de la sesión. Con él se comprobó que `tareas` y `contador` exponen sus controles con nombre y que una acción "click" pedida por AT-SPI marca una tarea, mueve el foco, actualiza el contador y persiste.
+
 Pendiente en la fase 1:
+- **Accesibilidad**: el árbol se envía completo en cada cuadro (falta enviar solo los cambios). También falta exponer la selección del texto y anunciar cambios dinámicos (live regions).
 - **Foco en listas perezosas**: si la fila con foco sale de vista en un `LazyVStack`, se libera y el foco se pierde.
 - **Accesibilidad**: AccessKit.
 - **Rendimiento**: layout incremental, porque hoy cualquier cambio rehace todo el layout. Además, las posiciones de señales y efectos liberados todavía no se reutilizan.
@@ -325,6 +345,6 @@ Pendiente en la fase 1:
 ## 9. Criterios de aceptación del MVP
 - [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.
 - [ ] Una app "lista de tareas" (agregar, marcar, eliminar, filtrar, persistir) se escribe en < 150 líneas. *Funciona; hoy ocupa 158 líneas de código sin contar comentarios ni líneas en blanco (`examples/tareas`). Unas 35 son de persistencia manual.*
-- [ ] Un lector de pantalla (NVDA / VoiceOver / Orca) anuncia todos los controles del ejemplo.
+- [ ] Un lector de pantalla (NVDA / VoiceOver / Orca) anuncia todos los controles del ejemplo. *Linux: verificado contra AT-SPI con `tools/a11y-check.sh` (es el árbol que lee Orca), pero no se escuchó a Orca. NVDA (Windows) y VoiceOver (macOS): sin probar.*
 - [ ] La app es totalmente usable solo con teclado. *Tab, Enter, Espacio y edición funcionan en las pruebas headless. Falta probarlo a mano en una ventana real.*
 - [ ] Benchmarks RNF-01 a RNF-05 pasan en CI.

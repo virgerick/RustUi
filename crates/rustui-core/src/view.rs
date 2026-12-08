@@ -144,6 +144,39 @@ pub trait ViewExt: View + Sized {
         OnTap::new(self, Rc::new(action))
     }
 
+    /// Nombre que leen los lectores de pantalla (reemplaza al texto visible).
+    fn accessibility_label(self, label: impl Into<String>) -> crate::a11y::Accessibility<Self> {
+        crate::a11y::Accessibility {
+            content: self,
+            props: crate::a11y::A11yOverride {
+                label: Some(label.into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Descripción adicional que leen los lectores de pantalla.
+    fn accessibility_hint(self, hint: impl Into<String>) -> crate::a11y::Accessibility<Self> {
+        crate::a11y::Accessibility {
+            content: self,
+            props: crate::a11y::A11yOverride {
+                hint: Some(hint.into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Oculta la vista (y sus descendientes) a los lectores de pantalla; p. ej. decoraciones.
+    fn accessibility_hidden(self) -> crate::a11y::Accessibility<Self> {
+        crate::a11y::Accessibility {
+            content: self,
+            props: crate::a11y::A11yOverride {
+                hidden: true,
+                ..Default::default()
+            },
+        }
+    }
+
     /// Atajo para `.frame().alignment(a)` con tamaño máximo infinito.
     fn fill_max(self, alignment: Alignment) -> Frame<Self> {
         Frame::new(self)

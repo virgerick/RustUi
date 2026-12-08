@@ -256,4 +256,23 @@ impl Widget for ScrollWidget {
             }
         }
     }
+
+    fn a11y_role(&self) -> Option<accesskit::Role> {
+        Some(accesskit::Role::ScrollView)
+    }
+
+    fn a11y_props(&self, node: &mut accesskit::Node) {
+        match self.axis {
+            Axis::Vertical => {
+                node.set_scroll_y(self.offset);
+                node.set_scroll_y_min(0.0);
+                node.set_scroll_y_max(self.max_offset());
+            }
+            Axis::Horizontal => {
+                node.set_scroll_x(self.offset);
+                node.set_scroll_x_min(0.0);
+                node.set_scroll_x_max(self.max_offset());
+            }
+        }
+    }
 }

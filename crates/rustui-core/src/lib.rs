@@ -1,5 +1,8 @@
 //! Núcleo de RustUi: vistas declarativas, árbol retenido de nodos, layout y eventos.
 
+pub use accesskit;
+
+pub mod a11y;
 pub mod env;
 pub mod style;
 pub mod ui;

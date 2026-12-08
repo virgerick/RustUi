@@ -153,4 +153,12 @@ impl Widget for TextWidget {
             draw_text(cx.scene, layout, t, self.color.resolve(cx.theme));
         }
     }
+
+    fn a11y_role(&self) -> Option<accesskit::Role> {
+        Some(accesskit::Role::Label)
+    }
+
+    fn a11y_props(&self, node: &mut accesskit::Node) {
+        node.set_value(self.text.as_str());
+    }
 }

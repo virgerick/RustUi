@@ -34,6 +34,20 @@ pub struct Proposal {
     pub height: Option<f64>,
 }
 
+impl NodeId {
+    /// Identificador estable para AccessKit.
+    pub(crate) fn to_a11y(self) -> accesskit::NodeId {
+        accesskit::NodeId(((self.generation as u64) << 32) | self.index as u64)
+    }
+
+    pub(crate) fn from_a11y(id: accesskit::NodeId) -> Self {
+        Self {
+            index: id.0 as u32,
+            generation: (id.0 >> 32) as u32,
+        }
+    }
+}
+
 impl Proposal {
     pub const UNSPECIFIED: Self = Self {
         width: None,
@@ -272,6 +286,27 @@ pub trait Widget: Any {
     /// Pide desplazarse para que `target` (coordenadas absolutas) sea visible dentro de
     /// `rect`, el rectángulo de este nodo. Devuelve `true` si cambió algo.
     fn reveal(&mut self, _target: Rect, _rect: Rect) -> bool {
+        false
+    }
+
+    /// Rol de accesibilidad. `None` = el nodo no se expone a los lectores de pantalla
+    /// (sus descendientes expuestos se cuelgan del ancestro expuesto más cercano).
+    fn a11y_role(&self) -> Option<accesskit::Role> {
+        None
+    }
+
+    /// Propiedades de accesibilidad (valor, estado, acciones…) además del rol.
+    fn a11y_props(&self, _node: &mut accesskit::Node) {}
+
+    /// Sobrescrituras de accesibilidad que este nodo aplica al siguiente nodo expuesto
+    /// (las usan los modificadores `.accessibility_*`).
+    fn a11y_override(&self) -> Option<&crate::a11y::A11yOverride> {
+        None
+    }
+
+    /// Acción pedida por una tecnología de asistencia (además de Click y Focus, que
+    /// resuelve `Ui`). Devuelve `true` si la manejó.
+    fn on_a11y_action(&mut self, _cx: &mut EventCx, _request: &accesskit::ActionRequest) -> bool {
         false
     }
 

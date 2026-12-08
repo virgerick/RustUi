@@ -380,6 +380,34 @@ impl Widget for TextFieldWidget {
         cx.request_paint();
         true
     }
+
+    fn a11y_role(&self) -> Option<accesskit::Role> {
+        Some(accesskit::Role::TextInput)
+    }
+
+    fn a11y_props(&self, node: &mut accesskit::Node) {
+        node.set_value(self.text.as_str());
+        if !self.placeholder.is_empty() {
+            node.set_placeholder(self.placeholder.as_str());
+            if self.text.is_empty() {
+                node.set_label(self.placeholder.as_str());
+            }
+        }
+        node.add_action(accesskit::Action::SetValue);
+    }
+
+    fn on_a11y_action(&mut self, cx: &mut EventCx, request: &accesskit::ActionRequest) -> bool {
+        match (&request.action, &request.data) {
+            (accesskit::Action::SetValue, Some(accesskit::ActionData::Value(v))) => {
+                self.text = v.to_string();
+                self.caret = self.text.len();
+                self.anchor = self.caret;
+                self.edited(cx);
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -569,6 +597,21 @@ impl Widget for ToggleWidget {
     fn focusable(&self) -> bool {
         true
     }
+
+    fn a11y_role(&self) -> Option<accesskit::Role> {
+        Some(match self.style {
+            ToggleStyle::Switch => accesskit::Role::Switch,
+            ToggleStyle::Checkbox => accesskit::Role::CheckBox,
+        })
+    }
+
+    fn a11y_props(&self, node: &mut accesskit::Node) {
+        node.set_toggled(if self.on {
+            accesskit::Toggled::True
+        } else {
+            accesskit::Toggled::False
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -748,6 +791,34 @@ impl Widget for SliderWidget {
             Key::ArrowRight | Key::ArrowUp => self.value + step,
             Key::Home => lo,
             Key::End => hi,
+            _ => return false,
+        };
+        self.set(cx, v);
+        true
+    }
+
+    fn a11y_role(&self) -> Option<accesskit::Role> {
+        Some(accesskit::Role::Slider)
+    }
+
+    fn a11y_props(&self, node: &mut accesskit::Node) {
+        let (lo, hi) = (*self.range.start(), *self.range.end());
+        node.set_numeric_value(self.value);
+        node.set_min_numeric_value(lo);
+        node.set_max_numeric_value(hi);
+        node.set_numeric_value_step(self.step.unwrap_or((hi - lo) / 20.0));
+        node.add_action(accesskit::Action::Increment);
+        node.add_action(accesskit::Action::Decrement);
+        node.add_action(accesskit::Action::SetValue);
+    }
+
+    fn on_a11y_action(&mut self, cx: &mut EventCx, request: &accesskit::ActionRequest) -> bool {
+        let (lo, hi) = (*self.range.start(), *self.range.end());
+        let step = self.step.unwrap_or((hi - lo) / 20.0);
+        let v = match (&request.action, &request.data) {
+            (accesskit::Action::Increment, _) => self.value + step,
+            (accesskit::Action::Decrement, _) => self.value - step,
+            (accesskit::Action::SetValue, Some(accesskit::ActionData::NumericValue(v))) => *v,
             _ => return false,
         };
         self.set(cx, v);

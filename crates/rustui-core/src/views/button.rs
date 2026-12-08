@@ -151,4 +151,8 @@ impl Widget for ButtonWidget {
     fn focusable(&self) -> bool {
         true
     }
+
+    fn a11y_role(&self) -> Option<accesskit::Role> {
+        Some(accesskit::Role::Button)
+    }
 }

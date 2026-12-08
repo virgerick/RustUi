@@ -157,8 +157,11 @@ fn boton_filtro(titulo: &'static str, valor: Filtro, filtro: Signal<Filtro>) -> 
 
 fn fila(tarea: Tarea, tareas: Signal<Vec<Tarea>>) -> impl View {
     let Tarea { id, titulo, hecha } = tarea;
+    let (etiqueta, eliminar) = (titulo.clone(), format!("Eliminar «{titulo}»"));
     HStack::new((
-        Toggle::new("", hecha).style(ToggleStyle::Checkbox),
+        Toggle::new("", hecha)
+            .style(ToggleStyle::Checkbox)
+            .accessibility_label(etiqueta),
         dyn_view(move || {
             let color = if hecha.get() {
                 Color::SECONDARY
@@ -166,10 +169,12 @@ fn fila(tarea: Tarea, tareas: Signal<Vec<Tarea>>) -> impl View {
                 Color::PRIMARY
             };
             Text::new(titulo.clone()).foreground(color)
-        }),
+        })
+        .accessibility_hidden(), // ya lo anuncia la casilla
         Spacer::new(),
         Button::new("✕", move || tareas.update(|v| v.retain(|t| t.id != id)))
-            .style(ButtonStyle::Plain),
+            .style(ButtonStyle::Plain)
+            .accessibility_label(eliminar),
     ))
     .padding(Insets::symmetric(6.0, 10.0))
     .background(RoundedRectangle(8.0).fill(Color::FILL))
