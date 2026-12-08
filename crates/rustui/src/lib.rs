@@ -77,9 +77,9 @@ pub mod prelude {
     pub use crate::App;
     pub use rustui_core::{
         Alignment, AnyView, Button, ButtonStyle, Capsule, Circle, Color, Divider, Font, ForEach,
-        HStack, HorizontalAlignment, Insets, Rectangle, RoundedRectangle, ScrollView, Slider,
-        Spacer, Text, TextField, Toggle, ToggleStyle, VStack, VerticalAlignment, View, ViewExt,
-        ZStack, dyn_view, when,
+        HStack, HorizontalAlignment, Insets, LazyVStack, Rectangle, RoundedRectangle, ScrollView,
+        Slider, Spacer, Text, TextField, Toggle, ToggleStyle, VStack, VerticalAlignment, View,
+        ViewExt, ZStack, dyn_view, when,
     };
     pub use rustui_reactive::{Binding, Memo, Signal, batch, effect, memo, state, untrack};
 }

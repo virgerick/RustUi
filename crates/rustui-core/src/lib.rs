@@ -16,6 +16,7 @@ pub use view::{AnyView, View, ViewExt, ViewSeq};
 pub use views::button::{Button, ButtonStyle};
 pub use views::controls::{Slider, TextField, Toggle, ToggleStyle};
 pub use views::dynamic::{ForEach, dyn_view, when};
+pub use views::lazy::LazyVStack;
 pub use views::scroll::ScrollView;
 pub use views::shape::{Capsule, Circle, Rectangle, RoundedRectangle, Shape};
 pub use views::stack::{Divider, HStack, Spacer, VStack, ZStack};

@@ -143,6 +143,17 @@ impl Ui {
 
     /// Aplica las actualizaciones encoladas por los efectos y recalcula el layout si hace falta.
     pub fn update(&mut self) {
+        // Un layout puede encolar más trabajo (contenedores perezosos que construyen filas);
+        // se repite unas pocas veces hasta estabilizarse.
+        for _ in 0..4 {
+            self.update_pass();
+            if self.updates.borrow().is_empty() {
+                break;
+            }
+        }
+    }
+
+    fn update_pass(&mut self) {
         let mut applied = false;
         loop {
             let next = self.updates.borrow_mut().pop_front();
@@ -189,8 +200,13 @@ impl Ui {
         let (root, size) = (self.window_root, self.size);
         let text = &mut self.text;
         let rect = Rect::from_origin_size(Point::ZERO, size);
+        let updates = &self.updates;
+        let inherited = crate::widget::Inherited {
+            axis: None,
+            visible: None,
+        };
         self.tree.with_widget(root, |w, tree| {
-            let mut cx = LayoutCx::new(tree, text, root, None);
+            let mut cx = LayoutCx::new(tree, text, updates, root, inherited);
             w.measure(&mut cx, Proposal::from(size));
             w.place(&mut cx, rect);
         });

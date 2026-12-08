@@ -3,6 +3,7 @@
 pub mod button;
 pub mod controls;
 pub mod dynamic;
+pub mod lazy;
 pub mod modifiers;
 pub mod scroll;
 pub mod shape;

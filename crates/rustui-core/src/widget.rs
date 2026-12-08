@@ -556,25 +556,41 @@ impl BuildCx<'_> {
 pub struct LayoutCx<'a> {
     pub(crate) tree: &'a mut Tree,
     pub text: &'a mut TextSystem,
+    updates: &'a UpdateQueue,
+    node: NodeId,
     children: Vec<NodeId>,
     parent_axis: Option<Axis>,
     child_axis: Option<Axis>,
+    visible: Option<Rect>,
+    child_visible: Option<Rect>,
+}
+
+/// Estado heredado de padre a hijo durante el layout.
+#[derive(Clone, Copy)]
+pub(crate) struct Inherited {
+    pub(crate) axis: Option<Axis>,
+    pub(crate) visible: Option<Rect>,
 }
 
 impl<'a> LayoutCx<'a> {
     pub(crate) fn new(
         tree: &'a mut Tree,
         text: &'a mut TextSystem,
+        updates: &'a UpdateQueue,
         node: NodeId,
-        parent_axis: Option<Axis>,
+        inherited: Inherited,
     ) -> Self {
         let children = tree.layout_children(node);
         Self {
             tree,
             text,
+            updates,
+            node,
             children,
-            parent_axis,
-            child_axis: parent_axis,
+            parent_axis: inherited.axis,
+            child_axis: inherited.axis,
+            visible: inherited.visible,
+            child_visible: inherited.visible,
         }
     }
 
@@ -588,6 +604,19 @@ impl<'a> LayoutCx<'a> {
         self.child_axis = axis;
     }
 
+    /// Área visible (coordenadas absolutas) si este nodo está dentro de un scroll.
+    pub fn visible_rect(&self) -> Option<Rect> {
+        self.visible
+    }
+
+    /// Define el área visible para los hijos (los contenedores con scroll la fijan).
+    pub fn set_child_visible(&mut self, rect: Option<Rect>) {
+        self.child_visible = match (self.visible, rect) {
+            (Some(outer), Some(inner)) => Some(outer.intersect(inner)),
+            (_, r) => r,
+        };
+    }
+
     pub fn child_count(&self) -> usize {
         self.children.len()
     }
@@ -599,9 +628,13 @@ impl<'a> LayoutCx<'a> {
     ) -> R {
         let id = self.children[i];
         let text = &mut *self.text;
-        let axis = self.child_axis;
+        let updates = self.updates;
+        let inherited = Inherited {
+            axis: self.child_axis,
+            visible: self.child_visible,
+        };
         self.tree.with_widget(id, |w, tree| {
-            let mut cx = LayoutCx::new(tree, text, id, axis);
+            let mut cx = LayoutCx::new(tree, text, updates, id, inherited);
             f(w, &mut cx)
         })
     }
@@ -614,6 +647,33 @@ impl<'a> LayoutCx<'a> {
         let id = self.children[i];
         self.tree.node_mut(id).rect = rect;
         self.with_child(i, |w, cx| w.place(cx, rect));
+    }
+
+    /// Construye una vista durante el layout (contenedores perezosos). El nodo creado
+    /// no queda enganchado al árbol hasta que se pase a [`LayoutCx::set_children`].
+    pub fn build(&mut self, view: impl View, env: Env, scope: Scope) -> NodeId {
+        let mut cx = BuildCx {
+            tree: self.tree,
+            env,
+            updates: self.updates.clone(),
+        };
+        scope.run(|| view.build(&mut cx))
+    }
+
+    /// Elimina un nodo (y su subárbol) que este nodo ya no usa.
+    pub fn remove(&mut self, node: NodeId) {
+        self.tree.remove(node);
+    }
+
+    /// Reemplaza los hijos de este nodo.
+    pub fn set_children(&mut self, children: Vec<NodeId>) {
+        self.tree.node_mut(self.node).children = children;
+        self.children = self.tree.layout_children(self.node);
+    }
+
+    /// Pide otro pase de layout al terminar este (p. ej. si cambiaron tamaños estimados).
+    pub fn request_another_pass(&mut self) {
+        self.updates.borrow_mut().push_back(Box::new(|_| {}));
     }
 }
 

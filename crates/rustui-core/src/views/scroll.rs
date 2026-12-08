@@ -151,6 +151,7 @@ impl Widget for ScrollWidget {
 
     fn place(&mut self, cx: &mut LayoutCx, rect: Rect) {
         cx.set_child_axis(None);
+        cx.set_child_visible(Some(rect));
         self.viewport = rect;
         let content = cx.measure_child(0, self.content_proposal(rect.size().into()));
         self.content = content;

@@ -307,8 +307,17 @@ Implementado en el workspace (`crates/`, `examples/contador`):
 - **Cursor**: cambia según el widget (mano, barra de texto o normal).
 - El ejemplo `tareas` usa `ScrollView` para la lista.
 
+### Fase 1, tercera parte (LazyVStack)
+
+- **`LazyVStack`**, basado en datos como `ForEach`. Solo construye las filas visibles más un margen de 300 y libera las que salen de vista.
+- **Estimación de alturas**: las alturas medidas se recuerdan. Las filas sin medir usan el promedio de las medidas, así que el tamaño total se corrige solo.
+- **Rendimiento**: las posiciones se calculan con árboles de Fenwick, así que el total sale en O(1) y la primera fila visible en O(log² n). Con 100 000 filas, en release: primer layout 49 ms y 0,21 ms por paso de scroll. Antes de esta optimización eran 9,5 ms por paso.
+- **Soporte en el núcleo**:
+  - `LayoutCx` conoce el área visible heredada de los scrolls y puede construir nodos durante el layout.
+  - `Ui::update` repite pases hasta que el layout se estabiliza.
+
 Pendiente en la fase 1:
-- **Listas largas**: `LazyVStack`, que construya solo las filas visibles. Hoy `ScrollView` construye todas, aunque solo pinta las visibles.
+- **Foco en listas perezosas**: si la fila con foco sale de vista en un `LazyVStack`, se libera y el foco se pierde.
 - **Accesibilidad**: AccessKit.
 - **Rendimiento**: layout incremental, porque hoy cualquier cambio rehace todo el layout. Además, las posiciones de señales y efectos liberados todavía no se reutilizan.
 - **`TextField`**: falta portapapeles, deshacer, parpadeo del cursor y texto RTL (hoy el cursor asume LTR).
