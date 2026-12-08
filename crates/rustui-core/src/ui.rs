@@ -4,15 +4,16 @@
 use std::rc::Rc;
 
 use rustui_reactive::{Scope, batch};
-use rustui_render::kurbo::{Affine, Point, Rect, RoundedRect, Size, Stroke};
-use rustui_render::{Scene, TextSystem, peniko};
+use rustui_render::kurbo::{Affine, Point, Rect, RoundedRect, Size, Stroke, Vec2};
+use rustui_render::peniko::{self, Fill};
+use rustui_render::{Scene, TextSystem};
 
 use crate::env::Env;
 use crate::style::Theme;
 use crate::view::View;
 use crate::widget::{
-    BuildCx, EventCx, Key, KeyEvent, LayoutCx, Modifiers, NodeId, PaintCx, PointerEvent,
-    PointerKind, Proposal, Tree, UpdateCx, UpdateQueue, Widget, align_in,
+    BuildCx, CursorShape, EventCx, Key, KeyEvent, LayoutCx, Modifiers, NodeId, PaintCx,
+    PointerEvent, PointerKind, Proposal, Tree, UpdateCx, UpdateQueue, Widget, align_in,
 };
 
 /// Raíz interna: superpone y centra el contenido (como la ventana de SwiftUI).
@@ -121,9 +122,17 @@ impl Ui {
         self.needs_layout || self.needs_paint || !self.updates.borrow().is_empty()
     }
 
-    /// El puntero está sobre un elemento interactivo (para cambiar el cursor).
-    pub fn is_pointer_over_interactive(&self) -> bool {
-        self.hovered.is_some()
+    /// Forma del cursor según el elemento bajo el puntero.
+    pub fn cursor(&self) -> CursorShape {
+        match self.hovered {
+            Some(h) if self.tree.contains(h) => self
+                .tree
+                .node(h)
+                .widget
+                .as_deref()
+                .map_or(CursorShape::Default, |w| w.cursor()),
+            _ => CursorShape::Default,
+        }
     }
 
     /// El nodo con foco acepta texto: la plataforma debe activar el IME.
@@ -192,15 +201,50 @@ impl Ui {
     pub fn paint(&mut self, scene: &mut Scene, scale: f64) {
         scene.reset();
         let transform = Affine::scale(scale);
-        self.paint_node(self.window_root, scene, transform);
+        let clip = Rect::from_origin_size(Point::ZERO, self.size);
+        self.paint_node(self.window_root, scene, transform, clip);
         self.needs_paint = false;
     }
 
-    fn paint_node(&mut self, id: NodeId, scene: &mut Scene, transform: Affine) {
-        let rect = self.tree.node(id).rect;
+    fn paint_node(&mut self, id: NodeId, scene: &mut Scene, transform: Affine, clip: Rect) {
+        let node = self.tree.node(id);
+        let rect = node.rect;
+        // Culling: lo que queda fuera del área visible (p. ej. filas fuera de un scroll)
+        // no se pinta. Los fragmentos no tienen rectángulo propio.
+        if !node.fragment && rect.intersect(clip).is_zero_area() && rect != Rect::ZERO {
+            return;
+        }
         let (theme, hovered, pressed, focused) =
             (&self.theme, self.hovered, self.pressed, self.focused);
-        let accepts_text = self.tree.with_widget(id, |w, _| {
+        let make_cx = |scene| PaintCx {
+            scene,
+            theme,
+            transform,
+            node: id,
+            hovered,
+            pressed,
+            focused,
+        };
+        let (accepts_text, clips) = self.tree.with_widget(id, |w, _| {
+            w.paint(&mut make_cx(&mut *scene), rect);
+            (w.accepts_text(), w.clips_children())
+        });
+        let child_clip = if clips {
+            scene.push_clip_layer(Fill::NonZero, transform, &rect);
+            clip.intersect(rect)
+        } else {
+            clip
+        };
+        let children = self.tree.node(id).children.clone();
+        for c in children {
+            self.paint_node(c, scene, transform, child_clip);
+        }
+        if clips {
+            scene.pop_layer();
+        }
+        let (theme, hovered, pressed, focused) =
+            (&self.theme, self.hovered, self.pressed, self.focused);
+        self.tree.with_widget(id, |w, _| {
             let mut cx = PaintCx {
                 scene,
                 theme,
@@ -210,17 +254,73 @@ impl Ui {
                 pressed,
                 focused,
             };
-            w.paint(&mut cx, rect);
-            w.accepts_text()
+            w.paint_over(&mut cx, rect);
         });
-        let children = self.tree.node(id).children.clone();
-        for c in children {
-            self.paint_node(c, scene, transform);
-        }
         if self.focus_visible && self.focused == Some(id) && !accepts_text {
             let ring = RoundedRect::from_rect(rect.inflate(3.0, 3.0), 10.0);
             let color = self.theme.accent.with_alpha(0.6);
             scene.stroke(&Stroke::new(2.5), transform, color, None, &ring);
+        }
+    }
+
+    /// Cadena de nodos desde la raíz hasta `target` (inclusive).
+    fn path_to(&self, target: NodeId) -> Vec<NodeId> {
+        fn visit(ui: &Ui, id: NodeId, target: NodeId, path: &mut Vec<NodeId>) -> bool {
+            path.push(id);
+            if id == target {
+                return true;
+            }
+            for &c in &ui.tree.node(id).children {
+                if visit(ui, c, target, path) {
+                    return true;
+                }
+            }
+            path.pop();
+            false
+        }
+        let mut path = Vec::new();
+        visit(self, self.window_root, target, &mut path);
+        path
+    }
+
+    /// Cadena de nodos bajo el punto `p`, de la raíz al más profundo.
+    fn path_at(&self, p: Point) -> Vec<NodeId> {
+        let mut path = Vec::new();
+        let mut current = self.window_root;
+        'outer: loop {
+            path.push(current);
+            for c in self.tree.layout_children(current).into_iter().rev() {
+                if self.tree.node(c).rect.contains(p) {
+                    current = c;
+                    continue 'outer;
+                }
+            }
+            return path;
+        }
+    }
+
+    /// Desplaza los contenedores con scroll para que el nodo sea visible.
+    pub fn reveal(&mut self, id: NodeId) {
+        let target = self.tree.node(id).rect;
+        let mut changed = false;
+        for ancestor in self.path_to(id).into_iter().rev().skip(1) {
+            let rect = self.tree.node(ancestor).rect;
+            changed |= self
+                .tree
+                .with_widget(ancestor, |w, _| w.reveal(target, rect));
+        }
+        if changed {
+            self.needs_layout = true;
+        }
+    }
+
+    /// Rueda del mouse / gesto de desplazamiento en `pos` (unidades lógicas).
+    /// Se ofrece al contenedor más profundo bajo el puntero y sube si no lo consume.
+    pub fn scroll(&mut self, pos: Point, delta: Vec2) {
+        for id in self.path_at(pos).into_iter().rev() {
+            if self.dispatch(id, |w, cx| w.on_scroll(cx, delta)) {
+                break;
+            }
         }
     }
 
@@ -240,6 +340,9 @@ impl Ui {
             let node = ui.tree.node(id);
             if !node.fragment && !node.rect.contains(p) {
                 return None;
+            }
+            if ui.widget_flag(id, |w| w.claims_point(p)) {
+                return Some(id);
             }
             for &c in node.children.iter().rev() {
                 if let Some(hit) = visit(ui, c, p) {
@@ -336,6 +439,7 @@ impl Ui {
         };
         self.focus_visible = true;
         self.set_focus(Some(order[next]));
+        self.reveal(order[next]);
     }
 
     /// Evento de puntero (posición en unidades lógicas).

@@ -119,12 +119,11 @@ pub fn app(ruta: Option<PathBuf>) -> impl View {
             boton_filtro("Hechas", Filtro::Hechas, filtro),
         )),
         Divider,
-        VStack::new(ForEach::new(visibles, |t| t.id, move |t| fila(t, tareas))).spacing(6.0),
         when(
             move || visibles().is_empty(),
             || Text::new("No hay tareas aquí").foreground(Color::SECONDARY),
         ),
-        Spacer::new(),
+        ScrollView::new(ForEach::new(visibles, |t| t.id, move |t| fila(t, tareas))).spacing(6.0),
         HStack::new((
             Text::new(move || match pendientes.get() {
                 1 => "1 pendiente".to_string(),

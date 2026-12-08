@@ -297,8 +297,18 @@ Implementado en el workspace (`crates/`, `examples/contador`):
 - **Depuración**: `RUSTUI_DEBUG_LAYOUT=1` imprime el árbol con sus rectángulos (base del inspector, RF-D02).
 - **Ejemplo `tareas`**: agregar, marcar, filtrar, eliminar y persistir. Tiene una prueba headless de punta a punta en `examples/tareas/tests/flujo.rs`.
 
+### Fase 1, segunda parte (ScrollView)
+
+- **`ScrollView`** vertical u horizontal. Su contenido se apila solo (como en SwiftUI) y el contenedor ocupa todo el espacio que se le ofrece.
+- **Desplazamiento**: rueda del mouse y touchpad. El evento va al contenedor más profundo bajo el puntero y sube al padre si este no lo consume.
+- **Indicador**: es arrastrable y tiene prioridad sobre el contenido que tiene debajo.
+- **Foco**: al moverlo con Tab, el contenedor se desplaza para que el elemento enfocado quede visible.
+- **Pintado**: los hijos se recortan al área del scroll y no se pinta lo que queda fuera de vista (culling).
+- **Cursor**: cambia según el widget (mano, barra de texto o normal).
+- El ejemplo `tareas` usa `ScrollView` para la lista.
+
 Pendiente en la fase 1:
-- **Contenido largo**: `ScrollView` y `LazyVStack`.
+- **Listas largas**: `LazyVStack`, que construya solo las filas visibles. Hoy `ScrollView` construye todas, aunque solo pinta las visibles.
 - **Accesibilidad**: AccessKit.
 - **Rendimiento**: layout incremental, porque hoy cualquier cambio rehace todo el layout. Además, las posiciones de señales y efectos liberados todavía no se reutilizan.
 - **`TextField`**: falta portapapeles, deshacer, parpadeo del cursor y texto RTL (hoy el cursor asume LTR).

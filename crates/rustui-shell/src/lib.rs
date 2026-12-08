@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use rustui_core::{
-    ColorScheme, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, Theme, Ui, View,
+    ColorScheme, CursorShape, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, Theme, Ui, View,
 };
-use rustui_render::kurbo::{Point, Size};
+use rustui_render::kurbo::{Point, Size, Vec2};
 use rustui_render::{GpuRenderer, Scene};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Theme as WinitTheme, Window, WindowId};
@@ -90,10 +90,10 @@ impl WindowState {
         if self.ui.needs_redraw() {
             self.window.request_redraw();
         }
-        let cursor = if self.ui.is_pointer_over_interactive() {
-            CursorIcon::Pointer
-        } else {
-            CursorIcon::Default
+        let cursor = match self.ui.cursor() {
+            CursorShape::Pointer => CursorIcon::Pointer,
+            CursorShape::Text => CursorIcon::Text,
+            CursorShape::Default => CursorIcon::Default,
         };
         self.window.set_cursor(cursor);
     }
@@ -183,6 +183,18 @@ impl ApplicationHandler for Shell {
                     ElementState::Pressed => PointerKind::Down,
                     ElementState::Released => PointerKind::Up,
                 });
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                // Una "línea" de rueda equivale a 40 unidades lógicas.
+                let d = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => Vec2::new(x as f64, y as f64) * 40.0,
+                    MouseScrollDelta::PixelDelta(p) => {
+                        let p = p.to_logical::<f64>(state.window.scale_factor());
+                        Vec2::new(p.x, p.y)
+                    }
+                };
+                state.ui.scroll(state.cursor, d);
+                state.after_event();
             }
             WindowEvent::ModifiersChanged(m) => {
                 let m = m.state();

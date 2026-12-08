@@ -11,7 +11,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 use rustui_reactive::Scope;
-use rustui_render::kurbo::{Affine, Point, Rect, Size};
+use rustui_render::kurbo::{Affine, Point, Rect, Size, Vec2};
 use rustui_render::{Scene, TextSystem};
 
 use crate::env::Env;
@@ -169,6 +169,17 @@ impl Modifiers {
     }
 }
 
+/// Forma del cursor del mouse sobre un widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CursorShape {
+    #[default]
+    Default,
+    /// Mano: elementos que se pueden presionar.
+    Pointer,
+    /// Barra de texto: campos editables.
+    Text,
+}
+
 /// Pulsación de tecla (o texto confirmado por un IME, con `key = Key::Other`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeyEvent {
@@ -226,6 +237,41 @@ pub trait Widget: Any {
 
     /// Acepta entrada de texto (activa el IME de la plataforma mientras tiene el foco).
     fn accepts_text(&self) -> bool {
+        false
+    }
+
+    /// Forma del cursor cuando el puntero está sobre este nodo.
+    fn cursor(&self) -> CursorShape {
+        if self.tap_action().is_some() {
+            CursorShape::Pointer
+        } else {
+            CursorShape::Default
+        }
+    }
+
+    /// El nodo reclama el punto antes que sus hijos (p. ej. el indicador de un scroll,
+    /// que se dibuja encima del contenido).
+    fn claims_point(&self, _p: Point) -> bool {
+        false
+    }
+
+    /// Recorta el pintado de los hijos al rectángulo del nodo (contenedores con scroll).
+    fn clips_children(&self) -> bool {
+        false
+    }
+
+    /// Pinta encima de los hijos (p. ej. barras de desplazamiento).
+    fn paint_over(&mut self, _cx: &mut PaintCx, _rect: Rect) {}
+
+    /// Rueda del mouse o gesto de desplazamiento (`delta` en unidades lógicas;
+    /// positivo = el contenido se mueve hacia abajo/derecha). Devuelve `true` si lo consumió.
+    fn on_scroll(&mut self, _cx: &mut EventCx, _delta: Vec2) -> bool {
+        false
+    }
+
+    /// Pide desplazarse para que `target` (coordenadas absolutas) sea visible dentro de
+    /// `rect`, el rectángulo de este nodo. Devuelve `true` si cambió algo.
+    fn reveal(&mut self, _target: Rect, _rect: Rect) -> bool {
         false
     }
 

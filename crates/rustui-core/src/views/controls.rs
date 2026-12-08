@@ -286,6 +286,10 @@ impl Widget for TextFieldWidget {
         true
     }
 
+    fn cursor(&self) -> crate::widget::CursorShape {
+        crate::widget::CursorShape::Text
+    }
+
     fn on_focus_changed(&mut self, cx: &mut EventCx, focused: bool) {
         self.focused = focused;
         if !focused {
@@ -719,6 +723,10 @@ impl Widget for SliderWidget {
 
     fn wants_pointer(&self) -> bool {
         true
+    }
+
+    fn cursor(&self) -> crate::widget::CursorShape {
+        crate::widget::CursorShape::Pointer
     }
 
     fn on_pointer(&mut self, cx: &mut EventCx, event: &PointerEvent) {

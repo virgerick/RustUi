@@ -4,6 +4,7 @@ pub mod button;
 pub mod controls;
 pub mod dynamic;
 pub mod modifiers;
+pub mod scroll;
 pub mod shape;
 pub mod stack;
 pub mod text;

@@ -17,8 +17,7 @@ fn tiene(ui: &Ui, s: &str) -> bool {
 }
 
 fn boton(ui: &Ui, titulo: &str) -> rustui::core::NodeId {
-    ui
-        .find_all::<TextWidget>()
+    ui.find_all::<TextWidget>()
         .into_iter()
         .find(|&id| ui.widget::<TextWidget>(id).unwrap().text() == titulo)
         .unwrap_or_else(|| panic!("no hay texto {titulo:?}"))
