@@ -208,3 +208,80 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         }
     })
 }
+
+/// Registra una función `fn() -> impl View` como preview: se ve aislada con
+/// `RUSTUI_PREVIEW=1 cargo run` (o `rustui::preview::run()`), sin navegar la app.
+/// Solo existe en compilaciones de depuración.
+///
+/// ```ignore
+/// #[preview]
+/// fn tarjeta() -> impl View { Tarjeta::new("Hola") }
+///
+/// #[preview("Tarjeta en modo largo")]
+/// fn tarjeta_larga() -> impl View { Tarjeta::new("Un texto muy largo…") }
+/// ```
+#[proc_macro_attribute]
+pub fn preview(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let title = if attr.is_empty() {
+        None
+    } else {
+        Some(parse_macro_input!(attr as syn::LitStr))
+    };
+    let func = parse_macro_input!(item as syn::ItemFn);
+    match expand_preview(title, &func) {
+        Ok(ts) => ts.into(),
+        Err(e) => {
+            let e = e.to_compile_error();
+            quote!(#func #e).into()
+        }
+    }
+}
+
+fn expand_preview(title: Option<syn::LitStr>, func: &syn::ItemFn) -> syn::Result<TokenStream2> {
+    let sig = &func.sig;
+    if !sig.inputs.is_empty() || !sig.generics.params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &sig.inputs,
+            "#[preview] va en funciones sin parámetros ni genéricos: `fn nombre() -> impl View`",
+        ));
+    }
+    if sig.asyncness.is_some() {
+        return Err(syn::Error::new_spanned(
+            sig,
+            "#[preview] no admite funciones async",
+        ));
+    }
+    let rustui = match crate_name("rustui") {
+        Ok(FoundCrate::Itself) => quote!(crate),
+        Ok(FoundCrate::Name(n)) => {
+            let n = Ident::new(&n, Span::call_site());
+            quote!(::#n)
+        }
+        Err(_) => {
+            return Err(syn::Error::new_spanned(
+                &sig.ident,
+                "#[preview] necesita depender del crate `rustui`",
+            ));
+        }
+    };
+    let ident = &sig.ident;
+    let name = ident.to_string();
+    let title = title.map_or_else(|| name.replace('_', " "), |t| t.value());
+    Ok(quote! {
+        // En release la preview no se registra: que eso no genere avisos de código muerto.
+        #[cfg_attr(not(debug_assertions), allow(dead_code))]
+        #func
+
+        #[cfg(debug_assertions)]
+        #rustui::__private::inventory::submit! {
+            #rustui::preview::Preview {
+                title: #title,
+                name: #name,
+                module: ::core::module_path!(),
+                file: ::core::file!(),
+                line: ::core::line!(),
+                build: || #rustui::__private::boxed(#ident()),
+            }
+        }
+    })
+}

@@ -5,6 +5,7 @@ pub use accesskit;
 pub mod a11y;
 pub mod animation;
 pub mod env;
+pub mod inspector;
 pub mod style;
 pub mod ui;
 pub mod view;

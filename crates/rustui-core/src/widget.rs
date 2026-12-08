@@ -158,6 +158,8 @@ pub enum Key {
     ArrowDown,
     Home,
     End,
+    /// Tecla de función F1–F24.
+    Function(u8),
     /// Tecla que produce un carácter (p. ej. `"a"`); útil para atajos como Ctrl+A.
     Character(String),
     /// Tecla sin equivalente; si produce texto, viene en [`KeyEvent::text`].
@@ -328,8 +330,14 @@ pub trait Widget: Any {
 
     /// Nombre para depuración (inspector, volcados del árbol).
     fn debug_name(&self) -> &'static str {
+        // `ruta::TipoWidget<args>` → `Tipo`.
         let full = std::any::type_name::<Self>();
-        full.rsplit("::").next().unwrap_or(full)
+        let base = full.split('<').next().unwrap_or(full);
+        let name = base.rsplit("::").next().unwrap_or(base);
+        match name.strip_suffix("Widget") {
+            Some(short) if !short.is_empty() => short,
+            _ => name,
+        }
     }
 }
 

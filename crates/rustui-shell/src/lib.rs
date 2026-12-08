@@ -161,6 +161,18 @@ impl ApplicationHandler<AccessKitEvent> for Shell {
         };
         let logical = state.logical_size();
         state.ui.set_size(logical);
+        // `RUSTUI_INSPECTOR=1` arranca con el inspector activo (F12 lo alterna);
+        // `RUSTUI_INSPECTOR=x,y` además inspecciona ese punto (unidades lógicas).
+        if let Some(v) = std::env::var_os("RUSTUI_INSPECTOR") {
+            state.ui.update();
+            state.ui.toggle_inspector();
+            let v = v.to_string_lossy();
+            if let Some((x, y)) = v.split_once(',')
+                && let (Ok(x), Ok(y)) = (x.trim().parse(), y.trim().parse())
+            {
+                state.ui.inspect_point(Point::new(x, y));
+            }
+        }
         state.window.request_redraw();
         self.state = Some(state);
     }
@@ -289,6 +301,18 @@ fn translate_key(key: &WKey) -> Key {
             NamedKey::ArrowDown => Key::ArrowDown,
             NamedKey::Home => Key::Home,
             NamedKey::End => Key::End,
+            NamedKey::F1 => Key::Function(1),
+            NamedKey::F2 => Key::Function(2),
+            NamedKey::F3 => Key::Function(3),
+            NamedKey::F4 => Key::Function(4),
+            NamedKey::F5 => Key::Function(5),
+            NamedKey::F6 => Key::Function(6),
+            NamedKey::F7 => Key::Function(7),
+            NamedKey::F8 => Key::Function(8),
+            NamedKey::F9 => Key::Function(9),
+            NamedKey::F10 => Key::Function(10),
+            NamedKey::F11 => Key::Function(11),
+            NamedKey::F12 => Key::Function(12),
             _ => Key::Other,
         },
         WKey::Character(c) => Key::Character(c.to_string()),

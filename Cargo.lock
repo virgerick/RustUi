@@ -1224,6 +1224,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "inventory"
+version = "0.3.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "jni"
 version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2338,7 +2347,9 @@ dependencies = [
 name = "rustui"
 version = "0.0.1"
 dependencies = [
+ "inventory",
  "rustui-core",
+ "rustui-macros",
  "rustui-reactive",
  "rustui-render",
  "rustui-shell",

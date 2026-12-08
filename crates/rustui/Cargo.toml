@@ -6,7 +6,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+inventory = "0.3.25"
 rustui-core.workspace = true
 rustui-reactive.workspace = true
 rustui-render.workspace = true
 rustui-shell.workspace = true
+rustui-macros.workspace = true

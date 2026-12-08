@@ -18,7 +18,20 @@
 //! }
 //! ```
 
+pub mod preview;
+
 pub use rustui_core as core;
+pub use rustui_macros::preview;
+
+/// Detalles internos usados por el código que generan las macros.
+#[doc(hidden)]
+pub mod __private {
+    pub use inventory;
+
+    pub fn boxed(view: impl rustui_core::View) -> rustui_core::AnyView {
+        rustui_core::View::boxed(view)
+    }
+}
 pub use rustui_reactive as reactive;
 pub use rustui_render as render;
 
@@ -58,7 +71,15 @@ impl App {
     }
 
     /// Ejecuta la aplicación (bloquea hasta que se cierra la ventana).
+    ///
+    /// Con `RUSTUI_PREVIEW` definido abre el navegador de previews en su lugar
+    /// (ver [`preview`]).
     pub fn run(self) {
+        if let Some(q) = std::env::var_os("RUSTUI_PREVIEW") {
+            let q = q.to_string_lossy();
+            let q = (q != "1" && !q.is_empty()).then_some(q.as_ref());
+            return preview::run(q);
+        }
         let (config, root) = self
             .window
             .expect("App::run sin ventana; usa App::window(...)");
@@ -74,7 +95,7 @@ impl Default for App {
 
 /// Todo lo necesario para escribir vistas: `use rustui::prelude::*;`.
 pub mod prelude {
-    pub use crate::App;
+    pub use crate::{App, preview};
     pub use rustui_core::{
         Alert, Alignment, Animation, AnyView, Button, ButtonRole, ButtonStyle, Capsule, Circle,
         Color, Divider, Edge, Font, ForEach, Grid, GridItem, GridRow, HStack, HorizontalAlignment,

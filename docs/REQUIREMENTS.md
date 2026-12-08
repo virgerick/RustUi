@@ -1,7 +1,7 @@
 # RustUi — Documento de Requerimientos
 
 > Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
-> Estado: **v0.8** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
+> Estado: **v0.9** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
 
 ---
 
@@ -415,6 +415,25 @@ Pendiente de cuadrículas:
 - **Ejemplo**: el formulario de `cuadricula` usa un modelo `Observable`.
 
 Pendiente: campos ignorados (`#[observable(skip)]`) y colecciones observables por elemento.
+
+### Fase 2, quinta parte (inspector y previews)
+
+- **RF-D02 Inspector**:
+  - Se alterna con F12 o Ctrl/Cmd+Shift+I, o arranca activo con `RUSTUI_INSPECTOR=1`.
+  - Dibuja el contorno de layout de cada nodo y resalta el más profundo bajo el puntero, con su ruta (`… › Stack › Button › Padding › Stack`), tamaño y posición.
+  - Al activarse imprime el árbol completo en stderr.
+  - `RUSTUI_INSPECTOR=x,y` fija el punto inspeccionado. API: `Ui::toggle_inspector`, `node_at`, `node_path`, `inspect_point`.
+  - Los nombres de depuración quitan el sufijo `Widget` y los genéricos (`ButtonWidget` → `Button`). Se agregó `Key::Function(n)` (F1–F12 en el shell).
+- **RF-D01 Previews**:
+  - `#[preview]` / `#[preview("Título")]` sobre `fn() -> impl View` registra la vista con `inventory`. Solo en debug; en release no se registra y no deja avisos de código muerto.
+  - `RUSTUI_PREVIEW=1 cargo run` abre un navegador de previews (barra lateral y detalle con módulo, archivo y línea), hecho con RustUi, en lugar de la app. `RUSTUI_PREVIEW=texto` abre la primera que coincide.
+  - `rustui::preview::check_all()` construye, distribuye y pinta cada preview sin ventana, en tema claro y oscuro. Si una falla, nombra la preview: es una prueba de humo para `#[test]`.
+- **Verificación**: pruebas del inspector y de las previews (registro, metadatos, `check_all`, preview rota). Capturas del inspector y del navegador de previews; el cambio de selección se probó vía AT-SPI.
+
+Pendiente de herramientas:
+- Inspector: panel con el árbol navegable, contador de repintados y tiempos por cuadro.
+- Previews: alternar tema y tamaño dentro del navegador, y recarga en caliente (RF-D03).
+- Snapshot tests de imagen (RF-D04): requieren renderizado sin ventana (CPU o textura GPU).
 
 ## 9. Criterios de aceptación del MVP
 - [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.

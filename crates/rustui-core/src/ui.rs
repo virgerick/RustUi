@@ -40,16 +40,16 @@ impl Widget for RootWidget {
 
 pub struct Ui {
     pub(crate) tree: Tree,
-    text: TextSystem,
+    pub(crate) text: TextSystem,
     pub(crate) window_root: NodeId,
     content_root: NodeId,
     scope: Scope,
     pub(crate) updates: UpdateQueue,
     theme: Theme,
-    size: Size,
+    pub(crate) size: Size,
     needs_layout: bool,
     pub(crate) needs_paint: bool,
-    pointer: Option<Point>,
+    pub(crate) pointer: Option<Point>,
     pub(crate) hovered: Option<NodeId>,
     pub(crate) pressed: Option<NodeId>,
     pub(crate) captured: Option<NodeId>,
@@ -58,6 +58,7 @@ pub struct Ui {
     pub(crate) focus_visible: bool,
     pub(crate) animator: crate::animation::Animator,
     overlays: OverlayHost,
+    pub(crate) inspector: crate::inspector::Inspector,
 }
 
 impl Ui {
@@ -100,6 +101,7 @@ impl Ui {
             focus_visible: false,
             animator: Default::default(),
             overlays,
+            inspector: Default::default(),
         }
     }
 
@@ -244,6 +246,7 @@ impl Ui {
         let transform = Affine::scale(scale);
         let clip = Rect::from_origin_size(Point::ZERO, self.size);
         self.paint_node(self.window_root, scene, transform, clip);
+        self.paint_inspector(scene, scale);
         self.needs_paint = false;
     }
 
@@ -321,7 +324,7 @@ impl Ui {
     }
 
     /// Cadena de nodos desde la raíz hasta `target` (inclusive).
-    fn path_to(&self, target: NodeId) -> Vec<NodeId> {
+    pub(crate) fn path_to(&self, target: NodeId) -> Vec<NodeId> {
         fn visit(ui: &Ui, id: NodeId, target: NodeId, path: &mut Vec<NodeId>) -> bool {
             path.push(id);
             if id == target {
@@ -512,6 +515,9 @@ impl Ui {
     /// Evento de puntero (posición en unidades lógicas).
     pub fn pointer(&mut self, event: PointerEvent) {
         self.pointer = Some(event.pos);
+        if self.inspector.enabled {
+            self.needs_paint = true;
+        }
         match event.kind {
             PointerKind::Move => {
                 if let Some(c) = self.captured {
@@ -562,6 +568,9 @@ impl Ui {
 
     /// Pulsación de tecla (o texto confirmado por el IME).
     pub fn key(&mut self, event: KeyEvent) {
+        if self.inspector_key(&event) {
+            return;
+        }
         if event.key == Key::Tab {
             self.move_focus(event.modifiers.shift);
             return;

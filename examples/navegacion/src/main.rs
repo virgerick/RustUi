@@ -108,3 +108,18 @@ fn hoja_ajustes(abierta: Signal<bool>, favoritas: Signal<Vec<usize>>) -> impl Vi
             }),
     )
 }
+
+// Previews: `RUSTUI_PREVIEW=1 cargo run -p navegacion`.
+
+#[preview("Detalle de una fruta")]
+fn preview_detalle() -> impl View {
+    detalle(1, state(vec![]))
+}
+
+#[preview("Hoja de ajustes")]
+fn preview_ajustes() -> impl View {
+    hoja_ajustes(state(true), state(vec![0, 2]))
+        .padding(20)
+        .frame()
+        .max_width(420.0)
+}
