@@ -1,0 +1,20 @@
+//! Núcleo de RustUi: vistas declarativas, árbol retenido de nodos, layout y eventos.
+
+pub mod env;
+pub mod style;
+pub mod ui;
+pub mod view;
+pub mod views;
+pub mod widget;
+
+pub use env::{CurrentFont, Env, Foreground};
+pub use style::{
+    Alignment, Color, ColorScheme, Font, HorizontalAlignment, Insets, Theme, VerticalAlignment,
+};
+pub use ui::Ui;
+pub use view::{AnyView, View, ViewExt, ViewSeq};
+pub use views::button::{Button, ButtonStyle};
+pub use views::shape::{Capsule, Circle, Rectangle, RoundedRectangle, Shape};
+pub use views::stack::{Divider, HStack, Spacer, VStack, ZStack};
+pub use views::text::{IntoText, Text};
+pub use widget::{Axis, BuildCx, LayoutCx, NodeId, PaintCx, Proposal, Updater, Widget};

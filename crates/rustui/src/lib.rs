@@ -1,0 +1,84 @@
+//! # RustUi
+//!
+//! Framework de interfaz gráfica declarativo para Rust, inspirado en SwiftUI.
+//!
+//! ```no_run
+//! use rustui::prelude::*;
+//!
+//! fn contador() -> impl View {
+//!     let cuenta = state(0);
+//!     VStack::new((
+//!         Text::new(move || format!("Cuenta: {}", cuenta.get())).font(Font::title()),
+//!         Button::new("+1", move || cuenta.update(|c| *c += 1)),
+//!     ))
+//! }
+//!
+//! fn main() {
+//!     App::new().window("Contador", contador).run();
+//! }
+//! ```
+
+pub use rustui_core as core;
+pub use rustui_reactive as reactive;
+pub use rustui_render as render;
+
+use rustui_core::View;
+use rustui_shell::WindowConfig;
+
+/// Punto de entrada de una aplicación.
+pub struct App {
+    window: Option<(WindowConfig, Box<dyn FnOnce() -> rustui_core::AnyView>)>,
+}
+
+impl App {
+    pub fn new() -> Self {
+        Self { window: None }
+    }
+
+    /// Define la ventana principal y la función que construye su contenido.
+    pub fn window<V: View>(
+        mut self,
+        title: impl Into<String>,
+        root: impl FnOnce() -> V + 'static,
+    ) -> Self {
+        let config = WindowConfig {
+            title: title.into(),
+            size: (480.0, 360.0),
+        };
+        self.window = Some((config, Box::new(move || root().boxed())));
+        self
+    }
+
+    /// Tamaño inicial de la ventana en unidades lógicas.
+    pub fn size(mut self, width: f64, height: f64) -> Self {
+        if let Some((config, _)) = &mut self.window {
+            config.size = (width, height);
+        }
+        self
+    }
+
+    /// Ejecuta la aplicación (bloquea hasta que se cierra la ventana).
+    pub fn run(self) {
+        let (config, root) = self
+            .window
+            .expect("App::run sin ventana; usa App::window(...)");
+        rustui_shell::run(config, root);
+    }
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Todo lo necesario para escribir vistas: `use rustui::prelude::*;`.
+pub mod prelude {
+    pub use crate::App;
+    pub use rustui_core::{
+        Alignment, AnyView, Button, ButtonStyle, Capsule, Circle, Color, Divider, Font, HStack,
+        HorizontalAlignment, Insets, Rectangle, RoundedRectangle, Spacer, Text, VStack,
+        VerticalAlignment, View, ViewExt, ZStack,
+    };
+    pub use rustui_reactive::{Memo, Signal, batch, effect, memo, state};
+}

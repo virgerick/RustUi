@@ -1,0 +1,364 @@
+//! Reactividad de grano fino para RustUi.
+//!
+//! - [`Signal`]: valor observable, `Copy`, leído con `get`/`with` y escrito con `set`/`update`.
+//! - [`effect`]: closure que se re-ejecuta cuando cambia cualquier señal que leyó.
+//! - [`memo`]: valor derivado y cacheado.
+//! - [`batch`]: agrupa varias escrituras en una sola propagación.
+//!
+//! El runtime es por hilo (la UI vive en un solo hilo, decisión D4).
+
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::marker::PhantomData;
+use std::rc::Rc;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct SignalId(usize);
+
+/// Identificador de un efecto; permite liberarlo con [`dispose_effect`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct EffectId(usize);
+
+struct SignalSlot {
+    value: Rc<RefCell<Box<dyn Any>>>,
+    subscribers: HashSet<EffectId>,
+}
+
+struct EffectSlot {
+    f: Rc<RefCell<dyn FnMut()>>,
+    sources: HashSet<SignalId>,
+}
+
+#[derive(Default)]
+struct Runtime {
+    signals: RefCell<Vec<SignalSlot>>,
+    effects: RefCell<Vec<Option<EffectSlot>>>,
+    observer: Cell<Option<EffectId>>,
+    batch_depth: Cell<usize>,
+    pending: RefCell<Vec<EffectId>>,
+    pending_set: RefCell<HashSet<EffectId>>,
+    flushing: Cell<bool>,
+}
+
+thread_local! {
+    static RT: Runtime = Runtime::default();
+}
+
+impl Runtime {
+    fn track(&self, id: SignalId) {
+        if let Some(eff) = self.observer.get() {
+            self.signals.borrow_mut()[id.0].subscribers.insert(eff);
+            if let Some(Some(slot)) = self.effects.borrow_mut().get_mut(eff.0) {
+                slot.sources.insert(id);
+            }
+        }
+    }
+
+    fn notify(&self, id: SignalId) {
+        let subs: Vec<EffectId> = self.signals.borrow()[id.0]
+            .subscribers
+            .iter()
+            .copied()
+            .collect();
+        {
+            let mut pending = self.pending.borrow_mut();
+            let mut set = self.pending_set.borrow_mut();
+            for s in subs {
+                if set.insert(s) {
+                    pending.push(s);
+                }
+            }
+        }
+        if self.batch_depth.get() == 0 {
+            self.flush();
+        }
+    }
+
+    fn flush(&self) {
+        if self.flushing.replace(true) {
+            return; // ya hay un flush en curso más arriba en la pila
+        }
+        loop {
+            let next = {
+                let mut pending = self.pending.borrow_mut();
+                if pending.is_empty() {
+                    break;
+                }
+                pending.remove(0)
+            };
+            self.pending_set.borrow_mut().remove(&next);
+            self.run_effect(next);
+        }
+        self.flushing.set(false);
+    }
+
+    fn run_effect(&self, id: EffectId) {
+        // Limpia las suscripciones anteriores: las dependencias se recalculan en cada ejecución.
+        let (f, old_sources) = {
+            let mut effects = self.effects.borrow_mut();
+            let Some(Some(slot)) = effects.get_mut(id.0) else {
+                return;
+            };
+            (slot.f.clone(), std::mem::take(&mut slot.sources))
+        };
+        {
+            let mut signals = self.signals.borrow_mut();
+            for s in old_sources {
+                signals[s.0].subscribers.remove(&id);
+            }
+        }
+        let prev = self.observer.replace(Some(id));
+        (f.borrow_mut())();
+        self.observer.set(prev);
+    }
+}
+
+/// Señal reactiva. Es `Copy`, así que puede moverse a cualquier closure sin `clone`.
+pub struct Signal<T> {
+    id: SignalId,
+    _ty: PhantomData<fn() -> T>,
+}
+
+impl<T> Clone for Signal<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for Signal<T> {}
+
+impl<T> std::fmt::Debug for Signal<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Signal").field(&self.id.0).finish()
+    }
+}
+
+/// Crea una señal con un valor inicial (equivalente a `@State` de SwiftUI).
+pub fn state<T: 'static>(value: T) -> Signal<T> {
+    RT.with(|rt| {
+        let mut signals = rt.signals.borrow_mut();
+        signals.push(SignalSlot {
+            value: Rc::new(RefCell::new(Box::new(value))),
+            subscribers: HashSet::new(),
+        });
+        Signal {
+            id: SignalId(signals.len() - 1),
+            _ty: PhantomData,
+        }
+    })
+}
+
+impl<T: 'static> Signal<T> {
+    fn cell(&self) -> Rc<RefCell<Box<dyn Any>>> {
+        RT.with(|rt| rt.signals.borrow()[self.id.0].value.clone())
+    }
+
+    /// Lee el valor por referencia y registra la dependencia.
+    pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        RT.with(|rt| rt.track(self.id));
+        self.with_untracked(f)
+    }
+
+    /// Lee el valor sin registrar dependencia.
+    pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        let cell = self.cell();
+        let value = cell.borrow();
+        f(value
+            .downcast_ref::<T>()
+            .expect("tipo de señal inconsistente"))
+    }
+
+    /// Modifica el valor en sitio y notifica a los dependientes.
+    pub fn update(&self, f: impl FnOnce(&mut T)) {
+        {
+            let cell = self.cell();
+            let mut value = cell.borrow_mut();
+            f(value
+                .downcast_mut::<T>()
+                .expect("tipo de señal inconsistente"));
+        }
+        RT.with(|rt| rt.notify(self.id));
+    }
+
+    /// Reemplaza el valor y notifica a los dependientes.
+    pub fn set(&self, value: T) {
+        self.update(|v| *v = value);
+    }
+}
+
+impl<T: Clone + 'static> Signal<T> {
+    /// Devuelve una copia del valor y registra la dependencia.
+    pub fn get(&self) -> T {
+        self.with(T::clone)
+    }
+
+    /// Devuelve una copia del valor sin registrar dependencia.
+    pub fn get_untracked(&self) -> T {
+        self.with_untracked(T::clone)
+    }
+}
+
+/// Crea un efecto: se ejecuta de inmediato y vuelve a ejecutarse cada vez que
+/// cambia alguna señal que leyó en su última ejecución.
+pub fn effect(f: impl FnMut() + 'static) -> EffectId {
+    let id = RT.with(|rt| {
+        let mut effects = rt.effects.borrow_mut();
+        effects.push(Some(EffectSlot {
+            f: Rc::new(RefCell::new(f)),
+            sources: HashSet::new(),
+        }));
+        EffectId(effects.len() - 1)
+    });
+    RT.with(|rt| rt.run_effect(id));
+    id
+}
+
+/// Libera un efecto: deja de ejecutarse y suelta sus dependencias.
+pub fn dispose_effect(id: EffectId) {
+    RT.with(|rt| {
+        let slot = rt.effects.borrow_mut().get_mut(id.0).and_then(Option::take);
+        if let Some(slot) = slot {
+            let mut signals = rt.signals.borrow_mut();
+            for s in slot.sources {
+                signals[s.0].subscribers.remove(&id);
+            }
+        }
+    });
+}
+
+/// Valor derivado de solo lectura. Solo notifica cuando el resultado cambia.
+pub struct Memo<T>(Signal<Option<T>>);
+
+impl<T> Clone for Memo<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for Memo<T> {}
+
+impl<T: Clone + 'static> Memo<T> {
+    pub fn get(&self) -> T {
+        self.0.with(|v| v.clone().expect("memo sin inicializar"))
+    }
+    pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.0
+            .with(|v| f(v.as_ref().expect("memo sin inicializar")))
+    }
+}
+
+/// Crea un valor derivado (`memo`) que se recalcula cuando cambian sus dependencias.
+pub fn memo<T: PartialEq + Clone + 'static>(mut f: impl FnMut() -> T + 'static) -> Memo<T> {
+    let out = state::<Option<T>>(None);
+    effect(move || {
+        let next = f();
+        let changed = out.with_untracked(|cur| cur.as_ref() != Some(&next));
+        if changed {
+            out.set(Some(next));
+        }
+    });
+    Memo(out)
+}
+
+/// Ejecuta `f` sin registrar dependencias en el efecto actual.
+pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
+    let prev = RT.with(|rt| rt.observer.replace(None));
+    let r = f();
+    RT.with(|rt| rt.observer.set(prev));
+    r
+}
+
+/// Agrupa las escrituras hechas dentro de `f`: los efectos se ejecutan una sola vez al final.
+pub fn batch<R>(f: impl FnOnce() -> R) -> R {
+    RT.with(|rt| rt.batch_depth.set(rt.batch_depth.get() + 1));
+    let r = f();
+    RT.with(|rt| {
+        rt.batch_depth.set(rt.batch_depth.get() - 1);
+        if rt.batch_depth.get() == 0 {
+            rt.flush();
+        }
+    });
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_runs_on_change() {
+        let count = state(0);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let s = seen.clone();
+        effect(move || s.borrow_mut().push(count.get()));
+        count.set(1);
+        count.update(|c| *c += 1);
+        assert_eq!(*seen.borrow(), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn batch_coalesces() {
+        let a = state(1);
+        let b = state(2);
+        let runs = Rc::new(Cell::new(0));
+        let r = runs.clone();
+        effect(move || {
+            let _ = a.get() + b.get();
+            r.set(r.get() + 1);
+        });
+        batch(|| {
+            a.set(10);
+            b.set(20);
+        });
+        assert_eq!(runs.get(), 2);
+    }
+
+    #[test]
+    fn dynamic_dependencies() {
+        let flag = state(true);
+        let a = state(1);
+        let b = state(2);
+        let runs = Rc::new(Cell::new(0));
+        let r = runs.clone();
+        effect(move || {
+            r.set(r.get() + 1);
+            let _ = if flag.get() { a.get() } else { b.get() };
+        });
+        b.set(3); // no es dependencia todavía
+        assert_eq!(runs.get(), 1);
+        flag.set(false);
+        a.set(5); // ya no es dependencia
+        assert_eq!(runs.get(), 2);
+        b.set(4);
+        assert_eq!(runs.get(), 3);
+    }
+
+    #[test]
+    fn memo_only_propagates_changes() {
+        let n = state(3);
+        let even = memo(move || n.get() % 2 == 0);
+        let runs = Rc::new(Cell::new(0));
+        let r = runs.clone();
+        effect(move || {
+            let _ = even.get();
+            r.set(r.get() + 1);
+        });
+        n.set(5); // sigue impar
+        assert_eq!(runs.get(), 1);
+        n.set(6);
+        assert_eq!(runs.get(), 2);
+    }
+
+    #[test]
+    fn dispose_stops_effect() {
+        let n = state(0);
+        let runs = Rc::new(Cell::new(0));
+        let r = runs.clone();
+        let id = effect(move || {
+            let _ = n.get();
+            r.set(r.get() + 1);
+        });
+        dispose_effect(id);
+        n.set(1);
+        assert_eq!(runs.get(), 1);
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "rustui-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+winit = "0.30"
+rustui-core.workspace = true
+rustui-render.workspace = true

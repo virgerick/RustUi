@@ -1,0 +1,11 @@
+[package]
+name = "rustui-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+parley = "0.14.0"
+pollster = "1.0.3"
+vello = "0.12.1"

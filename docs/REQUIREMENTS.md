@@ -1,0 +1,291 @@
+# RustUi — Documento de Requerimientos
+
+> Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
+> Estado: **v0.2** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 implementada
+
+---
+
+## 1. Visión
+
+Permitir que un desarrollador Rust describa su interfaz como una **función del estado**, componiendo vistas pequeñas con modificadores encadenados, y que el framework se encargue de layout, renderizado, actualización incremental, animación y accesibilidad.
+
+```rust
+use rustui::prelude::*;
+
+fn contador() -> impl View {
+    let cuenta = state(0);
+
+    VStack::new((
+        Text::new(move || format!("Cuenta: {}", cuenta.get()))
+            .font(Font::title()),
+        HStack::new((
+            Button::new("−", move || cuenta.update(|c| *c -= 1)),
+            Button::new("+", move || cuenta.update(|c| *c += 1)),
+        ))
+        .spacing(12.0),
+    ))
+    .padding(20.0)
+    .frame().max_width(f64::INFINITY)
+}
+
+fn main() {
+    App::new().window("Contador", contador).run();
+}
+```
+
+### 1.1 Objetivos
+- **O1.** Ergonomía comparable a SwiftUI: poco código, lectura de arriba hacia abajo, sin callbacks de ciclo de vida manuales.
+- **O2.** Rust idiomático: tipado estático, sin `unsafe` en la API pública, mensajes de error del compilador comprensibles.
+- **O3.** Rendimiento nativo: 60 fps (120 fps en pantallas que lo soporten) con miles de vistas.
+- **O4.** Multiplataforma de escritorio desde el inicio; móvil y web como objetivos posteriores.
+
+### 1.2 No-objetivos (por ahora)
+- Usar los widgets nativos del sistema operativo (el framework dibuja sus propios controles).
+- Compatibilidad de API con SwiftUI 1:1.
+- Diseñador visual / editor WYSIWYG.
+- Motor de juegos o escenas 3D.
+
+---
+
+## 2. Conceptos de SwiftUI y su equivalente en RustUi
+
+| SwiftUI | RustUi (propuesto) | Notas |
+|---|---|---|
+| `protocol View { var body }` | `trait View` con método `build()` / funciones `#[component]` | Retorna `impl View` |
+| `@ViewBuilder` (result builder) | Tuplas `(a, b, c)` + macros `view!{}` opcionales | Tuplas implementan `View` hasta N=16 |
+| Modificadores `.padding()` | Métodos encadenados vía trait de extensión `ViewExt` | Cada modificador envuelve la vista en un tipo nuevo |
+| `@State` | `state(valor) -> Signal<T>` | Reactividad de grano fino |
+| `@Binding` | `Binding<T>` (lectura + escritura) | Derivable de un `Signal` con `.binding()` |
+| `@Observable` / `ObservableObject` | `#[derive(Observable)]` sobre structs | Cada campo se vuelve observable |
+| `@Environment` | `Environment` tipado: `env::<T>()` / `.environment(v)` | Propagación descendente |
+| `ForEach` | `ForEach::new(coleccion, |item| id, |item| vista)` | Diff por identidad (`Id: Hash + Eq`) |
+| `if / else` en builder | `Option<V>`, `Either<A, B>`, macro `view!{ if ... }` | |
+| `withAnimation {}` | `with_animation(Animation::spring(), || ...)` | |
+| `NavigationStack` | `NavigationStack` con ruta tipada | |
+| `PreferenceKey` | `Preference<T>` (propagación ascendente) | Fase 3 |
+
+---
+
+## 3. Requerimientos funcionales
+
+Prioridad: **P0** = MVP, **P1** = v1.0, **P2** = posterior.
+
+### 3.1 Modelo de vistas
+| ID | Requerimiento | Prio |
+|---|---|---|
+| RF-V01 | Existe un trait `View` que cualquier tipo puede implementar; las vistas son valores ligeros e inmutables. | P0 |
+| RF-V02 | Las vistas se componen por anidamiento; una función `fn() -> impl View` es una vista válida. | P0 |
+| RF-V03 | Tuplas de hasta 16 vistas implementan `View` (equivalente a `@ViewBuilder`). | P0 |
+| RF-V04 | `Option<V>` y `Either<A, B>` implementan `View` para render condicional. | P0 |
+| RF-V05 | Vista con borrado de tipo `AnyView` para casos dinámicos. | P0 |
+| RF-V06 | Macro `#[component]` que reduce el boilerplate de props y estado local. | P1 |
+| RF-V07 | Macro `view!{}` opcional con sintaxis tipo builder (`if`, `for`, `match`). | P1 |
+| RF-V08 | La API sin macros debe ser completa; las macros solo son azúcar sintáctico. | P0 |
+
+### 3.2 Modificadores
+| ID | Requerimiento | Prio |
+|---|---|---|
+| RF-M01 | Todos los modificadores se aplican por encadenamiento (`.padding().background()`), y el orden importa como en SwiftUI. | P0 |
+| RF-M02 | Layout: `padding`, `frame` (fijo, min/max, ideal), `offset`, `aspect_ratio`, `fixed_size`, `layout_priority`. | P0 |
+| RF-M03 | Apariencia: `background`, `overlay`, `foreground`, `opacity`, `corner_radius`, `clip_shape`, `border`, `shadow`. | P0 |
+| RF-M04 | Transformaciones: `scale_effect`, `rotation_effect`, `blur`. | P1 |
+| RF-M05 | Interacción: `on_tap`, `on_hover`, `on_drag`, `gesture(...)`, `disabled`, `focusable`. | P0 |
+| RF-M06 | Ciclo de vida: `on_appear`, `on_disappear`, `task(async)` (cancelada al desaparecer). | P0 / `task` P1 |
+| RF-M07 | Los usuarios pueden crear modificadores propios implementando un trait `ViewModifier`. | P0 |
+
+### 3.3 Estado y reactividad
+| ID | Requerimiento | Prio |
+|---|---|---|
+| RF-S01 | Estado local con `state(T) -> Signal<T>`: `get`, `set`, `update`, `with`. `Signal` es `Copy`. | P0 |
+| RF-S02 | Valores derivados con `memo(|| ...)`; efectos con `effect(|| ...)`. | P0 |
+| RF-S03 | El cambio de un `Signal` solo invalida las vistas/propiedades que lo leen (actualización de grano fino, sin re-render completo). | P0 |
+| RF-S04 | `Binding<T>` para pasar estado editable a hijos (`TextField`, `Toggle`, `Slider`). | P0 |
+| RF-S05 | `#[derive(Observable)]` para modelos con múltiples campos observables. | P1 |
+| RF-S06 | Environment tipado: inyección con `.environment(valor)`, lectura con `env::<T>()`. Valores incluidos: tema, esquema de color, locale, tamaño de fuente dinámico. | P0 |
+| RF-S07 | Integración async: los callbacks y `task` pueden ejecutar `Future`s; las actualizaciones de estado desde otros hilos se encolan al hilo de UI. | P1 |
+| RF-S08 | Las mutaciones de estado dentro de un mismo evento se agrupan en una sola actualización (batching). | P0 |
+
+### 3.4 Layout
+| ID | Requerimiento | Prio |
+|---|---|---|
+| RF-L01 | Algoritmo de layout estilo SwiftUI: el padre propone un tamaño, el hijo elige el suyo, el padre lo posiciona. | P0 |
+| RF-L02 | Contenedores: `VStack`, `HStack`, `ZStack` con `spacing` y `alignment`. | P0 |
+| RF-L03 | `Spacer`, `Divider`. | P0 |
+| RF-L04 | `LazyVStack` / `LazyHStack` que solo construyen las vistas visibles. | P1 |
+| RF-L05 | `Grid` y `LazyVGrid` / `LazyHGrid`. | P1 |
+| RF-L06 | `ScrollView` (vertical, horizontal, ambos) con inercia y barras de desplazamiento. | P0 |
+| RF-L07 | `GeometryReader` para conocer el tamaño propuesto. | P1 |
+| RF-L08 | Trait `Layout` público para contenedores personalizados. | P1 |
+| RF-L09 | Soporte RTL (derecha a izquierda) mediante alineación `leading`/`trailing`. | P1 |
+| RF-L10 | Unidades lógicas independientes de la densidad (DPI scaling). | P0 |
+
+### 3.5 Controles incluidos
+| ID | Control | Prio |
+|---|---|---|
+| RF-C01 | `Text` (estilos, multilínea, truncado, selección opcional) | P0 |
+| RF-C02 | `Image` (PNG/JPEG/SVG, `resizable`, `scaled_to_fit/fill`) | P0 |
+| RF-C03 | `Button` con estilos (`ButtonStyle` personalizable) | P0 |
+| RF-C04 | `TextField`, `SecureField`, `TextEditor` (IME, portapapeles, deshacer) | P0 / `TextEditor` P1 |
+| RF-C05 | `Toggle`, `Slider`, `Stepper`, `Picker`, `ProgressView` | P0 / `Picker` P1 |
+| RF-C06 | `List` y `Section` con selección | P1 |
+| RF-C07 | Formas: `Rectangle`, `RoundedRectangle`, `Circle`, `Capsule`, `Path` con `fill`/`stroke` y gradientes | P0 |
+| RF-C08 | `Canvas` para dibujo inmediato | P2 |
+| RF-C09 | `DatePicker`, `ColorPicker`, `Menu`, `ContextMenu`, `Tooltip` | P2 |
+
+### 3.6 Navegación y presentación
+| ID | Requerimiento | Prio |
+|---|---|---|
+| RF-N01 | `NavigationStack` con ruta tipada (`Vec<Route>`) y `navigation_destination`. | P1 |
+| RF-N02 | `NavigationSplitView` (barra lateral + detalle). | P1 |
+| RF-N03 | `TabView`. | P1 |
+| RF-N04 | Presentaciones modales: `.sheet`, `.alert`, `.popover`, controladas por `Binding<bool>` u `Option<T>`. | P1 |
+| RF-N05 | Múltiples ventanas, menús de aplicación y atajos de teclado. | P1 |
+
+### 3.7 Animación
+| ID | Requerimiento | Prio |
+|---|---|---|
+| RF-A01 | Animación implícita: `.animation(Animation, valor)`. | P1 |
+| RF-A02 | Animación explícita: `with_animation(anim, || mutacion)`. | P1 |
+| RF-A03 | Curvas: lineal, ease-in/out, spring (con respuesta y amortiguamiento). | P1 |
+| RF-A04 | Transiciones de inserción/eliminación: `.transition(Transition::opacity().combined(slide))`. | P1 |
+| RF-A05 | Propiedades animables vía trait `Animatable` (interpolación). | P1 |
+| RF-A06 | `matched_geometry_effect` entre vistas. | P2 |
+
+### 3.8 Estilo y temas
+| ID | Requerimiento | Prio |
+|---|---|---|
+| RF-T01 | Tema por defecto moderno con modo claro y oscuro, siguiendo la preferencia del sistema. | P0 |
+| RF-T02 | Colores semánticos (`PRIMARY`, `SECONDARY`, `ACCENT`, `BACKGROUND`...) resueltos según el tema. | P0 |
+| RF-T03 | Estilos de control reemplazables: `.button_style(...)`, `.toggle_style(...)`. | P1 |
+| RF-T04 | Tipografía: fuentes del sistema, fuentes embebidas, tamaños semánticos (`title`, `body`, `caption`), escalado dinámico. | P0 |
+
+### 3.9 Accesibilidad e internacionalización
+| ID | Requerimiento | Prio |
+|---|---|---|
+| RF-X01 | Árbol de accesibilidad expuesto al SO (lectores de pantalla) para todos los controles incluidos. | P0 |
+| RF-X02 | Modificadores `accessibility_label`, `accessibility_hint`, `accessibility_hidden`. | P0 |
+| RF-X03 | Navegación completa por teclado y foco visible. | P0 |
+| RF-X04 | Texto con shaping completo (Unicode, emoji, ligaduras, bidi). | P0 |
+| RF-X05 | Localización de cadenas (integración con Fluent u otra). | P2 |
+
+### 3.10 Herramientas para desarrolladores
+| ID | Requerimiento | Prio |
+|---|---|---|
+| RF-D01 | **Previews**: macro `#[preview]` que permite ver un componente aislado sin ejecutar toda la app. | P1 |
+| RF-D02 | Inspector de depuración: árbol de vistas, límites de layout, repintados. | P1 |
+| RF-D03 | Hot reload (al menos de estilos/valores; ideal: de código vía `subsecond` o similar). | P2 |
+| RF-D04 | Testing: renderizado headless, consultas sobre el árbol de vistas y simulación de eventos; snapshot tests de imagen. | P1 |
+| RF-D05 | Plantilla de proyecto (`cargo generate`) y ejemplos. | P1 |
+
+---
+
+## 4. Requerimientos no funcionales
+
+| ID | Requerimiento | Meta |
+|---|---|---|
+| RNF-01 | Rendimiento de cuadro | ≤ 8 ms por frame con 10 000 vistas visibles (hardware medio, 2023+) |
+| RNF-02 | Actualización incremental | Cambiar un `Signal` leído por 1 vista no recorre el árbol completo |
+| RNF-03 | Tiempo de arranque | < 300 ms hasta el primer frame (app "hola mundo", release) |
+| RNF-04 | Tamaño binario | < 10 MB para "hola mundo" en release con `strip` |
+| RNF-05 | Memoria | < 50 MB RSS para "hola mundo" |
+| RNF-06 | Tiempo de compilación | Build incremental del ejemplo de contador < 3 s; evitar explosión de genéricos (usar `AnyView`/borrado de tipo internamente donde convenga) |
+| RNF-07 | Seguridad | Sin `unsafe` en la API pública; `unsafe` interno documentado y auditado |
+| RNF-08 | Versión de Rust | MSRV: estable actual − 2 versiones; edición 2024 |
+| RNF-09 | Plataformas MVP | Windows 10+, macOS 12+, Linux (Wayland y X11) |
+| RNF-10 | Plataformas posteriores | Web (WASM + WebGPU), Android, iOS |
+| RNF-11 | Licencia | MIT / Apache-2.0 dual (convención del ecosistema) |
+| RNF-12 | Documentación | 100% de la API pública con rustdoc y ejemplos; libro de guía (mdBook) |
+| RNF-13 | Calidad | CI en las 3 plataformas; `clippy` sin warnings; cobertura ≥ 70% en el núcleo |
+
+---
+
+## 5. Arquitectura propuesta
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  API declarativa: View, modificadores, controles, macros │  rustui
+├──────────────────────────────────────────────────────────┤
+│  Reactividad: Signal, Memo, Effect, Environment          │  rustui-reactive
+├──────────────────────────────────────────────────────────┤
+│  Árbol retenido de nodos + Layout + Eventos + A11y tree  │  rustui-core
+├──────────────────────────────────────────────────────────┤
+│  Renderizado 2D (vector, texto, imágenes)                │  rustui-render
+├──────────────────────────────────────────────────────────┤
+│  Plataforma: ventanas, input, portapapeles, IME          │  rustui-shell
+└──────────────────────────────────────────────────────────┘
+```
+
+### 5.1 Flujo de ejecución
+1. `View::build()` se ejecuta **una vez** por vista y crea nodos retenidos.
+2. Las lecturas de `Signal` dentro de closures registran dependencias.
+3. Al cambiar un `Signal`, solo se re-ejecutan los closures dependientes → se marcan nodos sucios.
+4. Pase de layout solo sobre nodos sucios (con caché de medidas).
+5. Pase de pintado → lista de comandos → GPU.
+
+### 5.2 Dependencias candidatas
+| Área | Crate candidato | Alternativa |
+|---|---|---|
+| Ventanas / input | `winit` | APIs nativas propias |
+| Render 2D GPU | `vello` (sobre `wgpu`) | `tiny-skia` (CPU, fallback) |
+| Texto | `parley` | `cosmic-text` |
+| Accesibilidad | `accesskit` | — |
+| Imágenes | `image`, `resvg` (SVG) | — |
+| Async | executor propio ligado al event loop; compatible con `tokio` | — |
+
+### 5.3 Referentes a estudiar
+- **Xilem** (linebender): árbol de vistas tipo SwiftUI con diffing — ver su modelo de `View`/`Element`.
+- **Floem** (lapce): reactividad de grano fino con señales, muy cercano al modelo propuesto.
+- **Leptos / Dioxus**: diseño de señales y macros de componentes.
+- **Iced** (Elm), **Slint** (DSL propio), **egui** (inmediato): para contrastar decisiones.
+
+---
+
+## 6. Plan por fases
+
+| Fase | Alcance | Entregable |
+|---|---|---|
+| **0. Prototipo** | Ventana + `Text` + `VStack`/`HStack` + `Signal` + `Button`; render con vello | Ejemplo "contador" funcionando |
+| **1. MVP (P0)** | Todo lo P0: modificadores base, layout completo, controles básicos, `ScrollView`, tema claro/oscuro, accesibilidad, teclado | `0.1.0` + app de ejemplo "lista de tareas" |
+| **2. v1.0 (P1)** | Navegación, animaciones, listas lazy, `Grid`, `Observable`, previews, testing, inspector | `1.0.0` + documentación completa |
+| **3. Expansión (P2)** | Web, móvil, hot reload, `Canvas`, controles avanzados, i18n | Releases menores |
+
+---
+
+## 7. Decisiones
+
+D1–D4 fueron **aceptadas** el 2026-12-08 tal como se recomendaron. D5 y D6 siguen abiertas.
+
+| # | Pregunta | Opciones | Decisión / recomendación |
+|---|---|---|---|
+| D1 | Modelo de actualización | (a) Señales de grano fino · (b) Re-ejecutar `body` + diff (como SwiftUI/Xilem) | **(a)** — encaja mejor con el sistema de propiedad de Rust y evita diffing costoso |
+| D2 | Sintaxis principal | (a) Builders + tuplas · (b) Macro `view!{}` estilo DSL | **(a)** como base, **(b)** como azúcar opcional |
+| D3 | Renderizador | vello (GPU, moderno, en evolución) · Skia (maduro, dependencia C++) · tiny-skia (CPU) | **vello** con fallback tiny-skia |
+| D4 | Hilos | UI en un solo hilo (`!Send` signals) · Señales `Send + Sync` | Un solo hilo + canal para enviar actualizaciones desde otros hilos |
+| D5 | ¿Controles con apariencia nativa por plataforma o tema único? | | Tema único personalizable en MVP |
+| D6 | Nombre definitivo del crate | `rustui` puede estar ocupado en crates.io | Verificar antes de publicar |
+
+---
+
+## 8. Estado de la fase 0
+
+Implementado en el workspace (`crates/`, `examples/contador`):
+
+- **rustui-reactive**: `state`, `Signal` (`Copy`), `effect`, `memo`, `batch`, `untrack`, `dispose_effect`, con dependencias dinámicas.
+- **rustui-render**: `TextSystem` (parley), `draw_text`, `GpuRenderer` (vello + wgpu, render a textura intermedia y blit a la superficie).
+- **rustui-core**: árbol retenido de nodos y trait `Widget`; layout propose/choose/place; `View`, `ViewSeq` (tuplas de hasta 16, `Vec`), `AnyView`; environment tipado; tema claro/oscuro con colores semánticos.
+  - Vistas: `Text` (fijo o reactivo), `VStack`, `HStack`, `ZStack`, `Spacer`, `Divider`, `Rectangle`, `RoundedRectangle`, `Circle`, `Capsule`, `Button` (3 estilos).
+  - Modificadores: `padding`, `frame` (fijo y flexible), `background`, `overlay`, `foreground`, `font`, `environment`, `on_tap`.
+- **rustui-shell**: ventana winit, DPI, tema del sistema, hover, clic y cursor. `RUSTUI_DEBUG_EVENTS=1` imprime los eventos.
+- **Pruebas headless** del layout y de los clics (`crates/rustui-core/tests/ui.rs`).
+
+Limitaciones conocidas, previstas para la fase 1:
+- Cualquier cambio rehace el layout completo. El shaping del texto sí se cachea.
+- No hay vistas condicionales dinámicas (`Option`, `ForEach` con diff), así que los nodos y efectos nunca se liberan.
+- Todavía no hay teclado, foco, accesibilidad (AccessKit) ni `ScrollView`.
+
+## 9. Criterios de aceptación del MVP
+- [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.
+- [ ] Una app "lista de tareas" (agregar, marcar, eliminar, filtrar, persistir) se escribe en < 150 líneas.
+- [ ] Un lector de pantalla (NVDA / VoiceOver / Orca) anuncia todos los controles del ejemplo.
+- [ ] La app es totalmente usable solo con teclado.
+- [ ] Benchmarks RNF-01 a RNF-05 pasan en CI.
