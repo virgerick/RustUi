@@ -1,7 +1,7 @@
 # RustUi — Documento de Requerimientos
 
 > Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
-> Estado: **v0.2** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 implementada
+> Estado: **v0.3** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 implementada · Fase 1 en curso
 
 ---
 
@@ -278,14 +278,34 @@ Implementado en el workspace (`crates/`, `examples/contador`):
 - **rustui-shell**: ventana winit, DPI, tema del sistema, hover, clic y cursor. `RUSTUI_DEBUG_EVENTS=1` imprime los eventos.
 - **Pruebas headless** del layout y de los clics (`crates/rustui-core/tests/ui.rs`).
 
-Limitaciones conocidas, previstas para la fase 1:
-- Cualquier cambio rehace el layout completo. El shaping del texto sí se cachea.
-- No hay vistas condicionales dinámicas (`Option`, `ForEach` con diff), así que los nodos y efectos nunca se liberan.
-- Todavía no hay teclado, foco, accesibilidad (AccessKit) ni `ScrollView`.
+### Fase 1, primera parte (vistas dinámicas, teclado y foco)
+
+- **Scopes reactivos** (`Scope`): cada rama dinámica o fila de lista es dueña de sus señales y efectos. Al desaparecer, se liberan junto con sus nodos.
+- **`Binding<T>`** (RF-S04): se obtiene de una `Signal` o con `Binding::new` / `Binding::map`.
+- **Vistas dinámicas**: `when(...).otherwise(...)` (`if`/`else`), `dyn_view`, `ForEach` con diff por clave (las filas existentes se conservan) y `Option<V>`. Son nodos *fragment*: una rama oculta no ocupa espacio ni espaciado en el stack.
+- **Árbol con generaciones**: los ids de nodos eliminados nunca apuntan a nodos nuevos.
+- **Eventos**:
+  - Captura de puntero para arrastres.
+  - Foco con Tab / Shift+Tab y anillo de foco visible al navegar con teclado.
+  - Enter/Espacio activan botones y toggles; Escape quita el foco.
+  - IME activado solo mientras un campo de texto tiene el foco.
+- **Controles**:
+  - `TextField`: cursor, selección con Shift y con arrastre, Ctrl+A, Backspace/Delete, Home/End, scroll horizontal y `on_submit`.
+  - `Toggle`: estilos switch y checkbox.
+  - `Slider`: con `step`, arrastre y flechas.
+- **Layout**: los stacks dan primero a cada hijo su mínimo y luego reparten el sobrante de menor a mayor flexibilidad, como SwiftUI. Esto evita que un texto se parta junto a un `Spacer`.
+- **Depuración**: `RUSTUI_DEBUG_LAYOUT=1` imprime el árbol con sus rectángulos (base del inspector, RF-D02).
+- **Ejemplo `tareas`**: agregar, marcar, filtrar, eliminar y persistir. Tiene una prueba headless de punta a punta en `examples/tareas/tests/flujo.rs`.
+
+Pendiente en la fase 1:
+- **Contenido largo**: `ScrollView` y `LazyVStack`.
+- **Accesibilidad**: AccessKit.
+- **Rendimiento**: layout incremental, porque hoy cualquier cambio rehace todo el layout. Además, las posiciones de señales y efectos liberados todavía no se reutilizan.
+- **`TextField`**: falta portapapeles, deshacer, parpadeo del cursor y texto RTL (hoy el cursor asume LTR).
 
 ## 9. Criterios de aceptación del MVP
 - [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.
-- [ ] Una app "lista de tareas" (agregar, marcar, eliminar, filtrar, persistir) se escribe en < 150 líneas.
+- [ ] Una app "lista de tareas" (agregar, marcar, eliminar, filtrar, persistir) se escribe en < 150 líneas. *Funciona; hoy ocupa 158 líneas de código sin contar comentarios ni líneas en blanco (`examples/tareas`). Unas 35 son de persistencia manual.*
 - [ ] Un lector de pantalla (NVDA / VoiceOver / Orca) anuncia todos los controles del ejemplo.
-- [ ] La app es totalmente usable solo con teclado.
+- [ ] La app es totalmente usable solo con teclado. *Tab, Enter, Espacio y edición funcionan en las pruebas headless. Falta probarlo a mano en una ventana real.*
 - [ ] Benchmarks RNF-01 a RNF-05 pasan en CI.

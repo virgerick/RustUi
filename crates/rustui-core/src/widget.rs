@@ -6,18 +6,25 @@
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+use rustui_reactive::Scope;
 use rustui_render::kurbo::{Affine, Point, Rect, Size};
 use rustui_render::{Scene, TextSystem};
 
 use crate::env::Env;
 use crate::style::Theme;
+use crate::view::View;
 
-/// Identificador de un nodo del árbol.
+/// Identificador de un nodo del árbol. Incluye una generación para que un id viejo
+/// nunca apunte a un nodo nuevo que reutilizó la misma posición.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct NodeId(pub(crate) usize);
+pub struct NodeId {
+    index: u32,
+    generation: u32,
+}
 
 /// Tamaño propuesto por el padre. `None` = "dime tu tamaño ideal";
 /// `f64::INFINITY` = "toma todo lo que quieras".
@@ -104,6 +111,72 @@ impl Axis {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Eventos
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerKind {
+    Down,
+    Move,
+    Up,
+}
+
+/// Evento de puntero en coordenadas lógicas de ventana.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerEvent {
+    pub kind: PointerKind,
+    pub pos: Point,
+    pub modifiers: Modifiers,
+}
+
+/// Teclas con nombre que el framework entiende; el resto llega como texto.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    Enter,
+    Tab,
+    Space,
+    Backspace,
+    Delete,
+    Escape,
+    ArrowLeft,
+    ArrowRight,
+    ArrowUp,
+    ArrowDown,
+    Home,
+    End,
+    /// Tecla que produce un carácter (p. ej. `"a"`); útil para atajos como Ctrl+A.
+    Character(String),
+    /// Tecla sin equivalente; si produce texto, viene en [`KeyEvent::text`].
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub meta: bool,
+}
+
+impl Modifiers {
+    /// Ctrl en Linux/Windows, Cmd en macOS.
+    pub fn command(&self) -> bool {
+        if cfg!(target_os = "macos") {
+            self.meta
+        } else {
+            self.ctrl
+        }
+    }
+}
+
+/// Pulsación de tecla (o texto confirmado por un IME, con `key = Key::Other`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyEvent {
+    pub key: Key,
+    pub text: Option<String>,
+    pub modifiers: Modifiers,
+}
+
 /// Comportamiento retenido de un nodo: medir, colocar, pintar y reaccionar a eventos.
 pub trait Widget: Any {
     /// Devuelve el tamaño que el nodo elige para la propuesta dada.
@@ -120,38 +193,138 @@ pub trait Widget: Any {
     fn paint(&mut self, _cx: &mut PaintCx, _rect: Rect) {}
 
     /// Si es `Some`, el nodo recibe clics y esta es la acción a ejecutar.
+    /// Si además es enfocable, Enter/Espacio también la ejecutan.
     fn tap_action(&self) -> Option<Rc<dyn Fn()>> {
         None
     }
+
+    /// El nodo puede recibir el foco del teclado.
+    fn focusable(&self) -> bool {
+        false
+    }
+
+    /// El nodo quiere recibir los eventos de puntero crudos (arrastre, posición del cursor).
+    /// Al presionar sobre él, captura el puntero hasta soltar.
+    fn wants_pointer(&self) -> bool {
+        false
+    }
+
+    fn on_pointer(&mut self, _cx: &mut EventCx, _event: &PointerEvent) {}
+
+    /// Devuelve `true` si consumió la tecla.
+    fn on_key(&mut self, _cx: &mut EventCx, _event: &KeyEvent) -> bool {
+        false
+    }
+
+    fn on_focus_changed(&mut self, _cx: &mut EventCx, _focused: bool) {}
+
+    /// Un fragmento no tiene layout propio: sus hijos se insertan en el padre
+    /// (así un `if` o un `ForEach` dentro de un `VStack` aportan sus vistas al stack).
+    fn is_fragment(&self) -> bool {
+        false
+    }
+
+    /// Acepta entrada de texto (activa el IME de la plataforma mientras tiene el foco).
+    fn accepts_text(&self) -> bool {
+        false
+    }
+
+    /// Nombre para depuración (inspector, volcados del árbol).
+    fn debug_name(&self) -> &'static str {
+        let full = std::any::type_name::<Self>();
+        full.rsplit("::").next().unwrap_or(full)
+    }
 }
+
+// ---------------------------------------------------------------------------
+// Árbol
 
 pub(crate) struct Node {
     pub(crate) widget: Option<Box<dyn Widget>>,
     pub(crate) children: Vec<NodeId>,
     pub(crate) rect: Rect,
+    pub(crate) fragment: bool,
+}
+
+struct Slot {
+    generation: u32,
+    node: Option<Node>,
 }
 
 #[derive(Default)]
 pub(crate) struct Tree {
-    nodes: Vec<Option<Node>>,
+    slots: Vec<Slot>,
+    free: Vec<u32>,
 }
 
 impl Tree {
     pub(crate) fn insert(&mut self, widget: Box<dyn Widget>, children: Vec<NodeId>) -> NodeId {
-        self.nodes.push(Some(Node {
+        let node = Node {
+            fragment: widget.is_fragment(),
             widget: Some(widget),
             children,
             rect: Rect::ZERO,
-        }));
-        NodeId(self.nodes.len() - 1)
+        };
+        if let Some(index) = self.free.pop() {
+            let slot = &mut self.slots[index as usize];
+            slot.generation += 1;
+            slot.node = Some(node);
+            NodeId {
+                index,
+                generation: slot.generation,
+            }
+        } else {
+            self.slots.push(Slot {
+                generation: 0,
+                node: Some(node),
+            });
+            NodeId {
+                index: (self.slots.len() - 1) as u32,
+                generation: 0,
+            }
+        }
+    }
+
+    pub(crate) fn contains(&self, id: NodeId) -> bool {
+        self.get(id).is_some()
+    }
+
+    fn get(&self, id: NodeId) -> Option<&Node> {
+        let slot = self.slots.get(id.index as usize)?;
+        if slot.generation != id.generation {
+            return None;
+        }
+        slot.node.as_ref()
+    }
+
+    fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        let slot = self.slots.get_mut(id.index as usize)?;
+        if slot.generation != id.generation {
+            return None;
+        }
+        slot.node.as_mut()
     }
 
     pub(crate) fn node(&self, id: NodeId) -> &Node {
-        self.nodes[id.0].as_ref().expect("nodo eliminado")
+        self.get(id).expect("nodo eliminado")
     }
 
     pub(crate) fn node_mut(&mut self, id: NodeId) -> &mut Node {
-        self.nodes[id.0].as_mut().expect("nodo eliminado")
+        self.get_mut(id).expect("nodo eliminado")
+    }
+
+    /// Elimina un nodo y todos sus descendientes.
+    pub(crate) fn remove(&mut self, id: NodeId) {
+        if !self.contains(id) {
+            return;
+        }
+        let Some(node) = self.slots[id.index as usize].node.take() else {
+            return;
+        };
+        self.free.push(id.index);
+        for c in node.children {
+            self.remove(c);
+        }
     }
 
     /// Saca temporalmente el widget del nodo para poder pasarle `&mut Tree` a la vez.
@@ -169,10 +342,80 @@ impl Tree {
         self.node_mut(id).widget = Some(w);
         r
     }
+
+    /// Hijos para layout: los fragmentos se reemplazan por sus propios hijos.
+    pub(crate) fn layout_children(&self, id: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        self.collect_layout_children(id, &mut out);
+        out
+    }
+
+    fn collect_layout_children(&self, id: NodeId, out: &mut Vec<NodeId>) {
+        for &c in &self.node(id).children {
+            if self.node(c).fragment {
+                self.collect_layout_children(c, out);
+            } else {
+                out.push(c);
+            }
+        }
+    }
 }
 
-/// Actualizaciones pendientes generadas por efectos reactivos; se aplican entre eventos.
-pub(crate) type UpdateQueue = Rc<RefCell<Vec<(NodeId, Box<dyn FnOnce(&mut dyn Widget)>)>>>;
+// ---------------------------------------------------------------------------
+// Actualizaciones diferidas
+
+pub(crate) type UpdateFn = Box<dyn FnOnce(&mut UpdateCx)>;
+
+/// Actualizaciones pendientes generadas por efectos reactivos; se aplican entre eventos,
+/// cuando nadie tiene prestado el árbol.
+pub(crate) type UpdateQueue = Rc<RefCell<VecDeque<UpdateFn>>>;
+
+/// Acceso al árbol para aplicar una actualización (cambiar un widget o reconstruir hijos).
+pub struct UpdateCx<'a> {
+    pub(crate) tree: &'a mut Tree,
+    pub(crate) updates: UpdateQueue,
+}
+
+impl UpdateCx<'_> {
+    /// Modifica el widget de `node` si todavía existe y es del tipo `W`.
+    pub fn widget_mut<W: Widget>(&mut self, node: NodeId, f: impl FnOnce(&mut W)) {
+        if !self.tree.contains(node) {
+            return;
+        }
+        self.tree.with_widget(node, |w, _| {
+            let any: &mut dyn Any = w;
+            if let Some(w) = any.downcast_mut::<W>() {
+                f(w);
+            }
+        });
+    }
+
+    /// Construye `view` dentro de `scope`, con el environment `env`.
+    pub fn build(&mut self, view: impl View, env: Env, scope: Scope) -> NodeId {
+        let mut cx = BuildCx {
+            tree: self.tree,
+            env,
+            updates: self.updates.clone(),
+        };
+        scope.run(|| view.build(&mut cx))
+    }
+
+    /// Elimina un nodo y su subárbol.
+    pub fn remove(&mut self, node: NodeId) {
+        self.tree.remove(node);
+    }
+
+    /// Reemplaza la lista de hijos de `node`.
+    pub fn set_children(&mut self, node: NodeId, children: Vec<NodeId>) {
+        if let Some(n) = self.tree.get_mut(node) {
+            n.children = children;
+        }
+    }
+
+    pub fn contains(&self, node: NodeId) -> bool {
+        self.tree.contains(node)
+    }
+}
 
 /// Handle para modificar el widget de un nodo desde un efecto reactivo.
 pub struct Updater<W> {
@@ -194,17 +437,29 @@ impl<W> Clone for Updater<W> {
 impl<W: Widget> Updater<W> {
     /// Encola una modificación; se aplica antes del próximo layout y fuerza re-layout.
     pub fn update(&self, f: impl FnOnce(&mut W) + 'static) {
-        self.queue.borrow_mut().push((
-            self.node,
-            Box::new(move |w: &mut dyn Widget| {
-                let any: &mut dyn Any = w;
-                if let Some(w) = any.downcast_mut::<W>() {
-                    f(w);
-                }
-            }),
-        ));
+        let node = self.node;
+        self.queue
+            .borrow_mut()
+            .push_back(Box::new(move |cx: &mut UpdateCx| {
+                cx.widget_mut::<W>(node, f)
+            }));
     }
 }
+
+/// Handle para encolar actualizaciones arbitrarias del árbol (vistas dinámicas).
+#[derive(Clone)]
+pub struct TreeUpdater {
+    queue: UpdateQueue,
+}
+
+impl TreeUpdater {
+    pub fn update(&self, f: impl FnOnce(&mut UpdateCx) + 'static) {
+        self.queue.borrow_mut().push_back(Box::new(f));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Contextos
 
 /// Contexto de construcción: crea nodos y da acceso al environment.
 pub struct BuildCx<'a> {
@@ -243,25 +498,37 @@ impl BuildCx<'_> {
             _ty: PhantomData,
         }
     }
+
+    pub fn tree_updater(&self) -> TreeUpdater {
+        TreeUpdater {
+            queue: self.updates.clone(),
+        }
+    }
 }
 
 /// Contexto de layout de un nodo.
 pub struct LayoutCx<'a> {
     pub(crate) tree: &'a mut Tree,
     pub text: &'a mut TextSystem,
-    pub(crate) node: NodeId,
+    children: Vec<NodeId>,
     parent_axis: Option<Axis>,
     child_axis: Option<Axis>,
 }
 
 impl<'a> LayoutCx<'a> {
-    pub(crate) fn root(tree: &'a mut Tree, text: &'a mut TextSystem, node: NodeId) -> Self {
+    pub(crate) fn new(
+        tree: &'a mut Tree,
+        text: &'a mut TextSystem,
+        node: NodeId,
+        parent_axis: Option<Axis>,
+    ) -> Self {
+        let children = tree.layout_children(node);
         Self {
             tree,
             text,
-            node,
-            parent_axis: None,
-            child_axis: None,
+            children,
+            parent_axis,
+            child_axis: parent_axis,
         }
     }
 
@@ -276,11 +543,7 @@ impl<'a> LayoutCx<'a> {
     }
 
     pub fn child_count(&self) -> usize {
-        self.tree.node(self.node).children.len()
-    }
-
-    fn child_id(&self, i: usize) -> NodeId {
-        self.tree.node(self.node).children[i]
+        self.children.len()
     }
 
     fn with_child<R>(
@@ -288,17 +551,11 @@ impl<'a> LayoutCx<'a> {
         i: usize,
         f: impl FnOnce(&mut dyn Widget, &mut LayoutCx) -> R,
     ) -> R {
-        let id = self.child_id(i);
+        let id = self.children[i];
         let text = &mut *self.text;
         let axis = self.child_axis;
         self.tree.with_widget(id, |w, tree| {
-            let mut cx = LayoutCx {
-                tree,
-                text,
-                node: id,
-                parent_axis: axis,
-                child_axis: axis,
-            };
+            let mut cx = LayoutCx::new(tree, text, id, axis);
             f(w, &mut cx)
         })
     }
@@ -308,7 +565,7 @@ impl<'a> LayoutCx<'a> {
     }
 
     pub fn place_child(&mut self, i: usize, rect: Rect) {
-        let id = self.child_id(i);
+        let id = self.children[i];
         self.tree.node_mut(id).rect = rect;
         self.with_child(i, |w, cx| w.place(cx, rect));
     }
@@ -323,6 +580,7 @@ pub struct PaintCx<'a> {
     pub(crate) node: NodeId,
     pub(crate) hovered: Option<NodeId>,
     pub(crate) pressed: Option<NodeId>,
+    pub(crate) focused: Option<NodeId>,
 }
 
 impl PaintCx<'_> {
@@ -331,6 +589,45 @@ impl PaintCx<'_> {
     }
     pub fn is_pressed(&self) -> bool {
         self.pressed == Some(self.node) && self.is_hovered()
+    }
+    pub fn is_focused(&self) -> bool {
+        self.focused == Some(self.node)
+    }
+}
+
+/// Contexto para manejar eventos.
+pub struct EventCx {
+    /// Rectángulo del nodo (coordenadas lógicas de ventana).
+    pub rect: Rect,
+    pub(crate) actions: Vec<Box<dyn FnOnce()>>,
+    pub(crate) needs_layout: bool,
+    pub(crate) needs_paint: bool,
+}
+
+impl EventCx {
+    pub(crate) fn new(rect: Rect) -> Self {
+        Self {
+            rect,
+            actions: Vec::new(),
+            needs_layout: false,
+            needs_paint: false,
+        }
+    }
+
+    /// Ejecuta `f` al terminar el evento (fuera de cualquier préstamo del árbol).
+    /// Úsalo para escribir en señales y bindings.
+    pub fn run_after(&mut self, f: impl FnOnce() + 'static) {
+        self.actions.push(Box::new(f));
+    }
+
+    /// El contenido del nodo cambió de tamaño.
+    pub fn request_layout(&mut self) {
+        self.needs_layout = true;
+    }
+
+    /// El aspecto del nodo cambió.
+    pub fn request_paint(&mut self) {
+        self.needs_paint = true;
     }
 }
 

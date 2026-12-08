@@ -1,6 +1,8 @@
 //! Vistas incluidas: texto, stacks, formas, botones y modificadores.
 
 pub mod button;
+pub mod controls;
+pub mod dynamic;
 pub mod modifiers;
 pub mod shape;
 pub mod stack;

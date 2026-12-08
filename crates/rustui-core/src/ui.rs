@@ -3,19 +3,45 @@
 
 use std::rc::Rc;
 
-use rustui_reactive::batch;
-use rustui_render::kurbo::{Affine, Point, Rect, Size};
+use rustui_reactive::{Scope, batch};
+use rustui_render::kurbo::{Affine, Point, Rect, RoundedRect, Size, Stroke};
 use rustui_render::{Scene, TextSystem, peniko};
 
 use crate::env::Env;
 use crate::style::Theme;
 use crate::view::View;
-use crate::widget::{BuildCx, LayoutCx, NodeId, PaintCx, Proposal, Tree, UpdateQueue, align_in};
+use crate::widget::{
+    BuildCx, EventCx, Key, KeyEvent, LayoutCx, Modifiers, NodeId, PaintCx, PointerEvent,
+    PointerKind, Proposal, Tree, UpdateCx, UpdateQueue, Widget, align_in,
+};
+
+/// Raíz interna: superpone y centra el contenido (como la ventana de SwiftUI).
+struct RootWidget {
+    sizes: Vec<Size>,
+}
+
+impl Widget for RootWidget {
+    fn measure(&mut self, cx: &mut LayoutCx, proposal: Proposal) -> Size {
+        self.sizes = (0..cx.child_count())
+            .map(|i| cx.measure_child(i, proposal))
+            .collect();
+        proposal.replacing_unspecified(0.0)
+    }
+
+    fn place(&mut self, cx: &mut LayoutCx, rect: Rect) {
+        for (i, &s) in self.sizes.iter().enumerate() {
+            let s = Size::new(s.width.min(rect.width()), s.height.min(rect.height()));
+            cx.place_child(i, align_in(rect, s, 0.5, 0.5));
+        }
+    }
+}
 
 pub struct Ui {
     tree: Tree,
     text: TextSystem,
-    root: NodeId,
+    window_root: NodeId,
+    content_root: NodeId,
+    scope: Scope,
     updates: UpdateQueue,
     theme: Theme,
     size: Size,
@@ -24,6 +50,10 @@ pub struct Ui {
     pointer: Option<Point>,
     hovered: Option<NodeId>,
     pressed: Option<NodeId>,
+    captured: Option<NodeId>,
+    focused: Option<NodeId>,
+    /// El foco llegó por teclado: se dibuja el anillo de foco.
+    focus_visible: bool,
 }
 
 impl Ui {
@@ -31,18 +61,25 @@ impl Ui {
     pub fn new(root: impl View, theme: Theme) -> Self {
         let mut tree = Tree::default();
         let updates = UpdateQueue::default();
-        let root = {
+        let scope = Scope::new_in(None);
+        let content_root = scope.run(|| {
             let mut cx = BuildCx {
                 tree: &mut tree,
                 env: Env::default(),
                 updates: updates.clone(),
             };
             root.build(&mut cx)
-        };
+        });
+        let window_root = tree.insert(
+            Box::new(RootWidget { sizes: Vec::new() }),
+            vec![content_root],
+        );
         Self {
             tree,
             text: TextSystem::default(),
-            root,
+            window_root,
+            content_root,
+            scope,
             updates,
             theme,
             size: Size::new(800.0, 600.0),
@@ -51,6 +88,9 @@ impl Ui {
             pointer: None,
             hovered: None,
             pressed: None,
+            captured: None,
+            focused: None,
+            focus_visible: false,
         }
     }
 
@@ -86,56 +126,81 @@ impl Ui {
         self.hovered.is_some()
     }
 
+    /// El nodo con foco acepta texto: la plataforma debe activar el IME.
+    pub fn wants_text_input(&self) -> bool {
+        self.focused
+            .is_some_and(|f| self.widget_flag(f, |w| w.accepts_text()))
+    }
+
     /// Aplica las actualizaciones encoladas por los efectos y recalcula el layout si hace falta.
     pub fn update(&mut self) {
-        let pending: Vec<_> = std::mem::take(&mut *self.updates.borrow_mut());
-        if !pending.is_empty() {
-            for (node, apply) in pending {
-                self.tree.with_widget(node, |w, _| apply(w));
+        let mut applied = false;
+        loop {
+            let next = self.updates.borrow_mut().pop_front();
+            let Some(apply) = next else { break };
+            let mut cx = UpdateCx {
+                tree: &mut self.tree,
+                updates: self.updates.clone(),
+            };
+            apply(&mut cx);
+            applied = true;
+        }
+        if applied {
+            // Pueden haber desaparecido nodos referenciados por el estado de interacción.
+            let tree = &self.tree;
+            for slot in [
+                &mut self.hovered,
+                &mut self.pressed,
+                &mut self.captured,
+                &mut self.focused,
+            ] {
+                if slot.is_some_and(|id| !tree.contains(id)) {
+                    *slot = None;
+                }
             }
-            // Fase 0: cualquier cambio rehace el layout completo (los textos cachean su shaping).
+            // Fase 1: cualquier cambio rehace el layout completo (el texto cachea su shaping).
             self.needs_layout = true;
         }
         if self.needs_layout {
             self.layout();
+            if std::env::var_os("RUSTUI_DEBUG_LAYOUT").is_some() {
+                eprintln!("{}", self.debug_tree());
+            }
             self.needs_layout = false;
             self.needs_paint = true;
-            if let Some(p) = self.pointer {
+            if let Some(p) = self.pointer
+                && self.captured.is_none()
+            {
                 self.hovered = self.hit_test(p);
             }
         }
     }
 
     fn layout(&mut self) {
-        let (root, size) = (self.root, self.size);
+        let (root, size) = (self.window_root, self.size);
         let text = &mut self.text;
-        let measured = self.tree.with_widget(root, |w, tree| {
-            w.measure(&mut LayoutCx::root(tree, text, root), Proposal::from(size))
-        });
-        // Como en SwiftUI, la raíz se centra en la ventana.
-        let s = Size::new(
-            measured.width.min(size.width),
-            measured.height.min(size.height),
-        );
-        let rect = align_in(Rect::from_origin_size(Point::ZERO, size), s, 0.5, 0.5);
-        self.tree.node_mut(root).rect = rect;
+        let rect = Rect::from_origin_size(Point::ZERO, size);
         self.tree.with_widget(root, |w, tree| {
-            w.place(&mut LayoutCx::root(tree, text, root), rect)
+            let mut cx = LayoutCx::new(tree, text, root, None);
+            w.measure(&mut cx, Proposal::from(size));
+            w.place(&mut cx, rect);
         });
+        self.tree.node_mut(root).rect = rect;
     }
 
     /// Pinta todo el árbol en `scene` (que se limpia antes). `scale` = factor DPI.
     pub fn paint(&mut self, scene: &mut Scene, scale: f64) {
         scene.reset();
         let transform = Affine::scale(scale);
-        self.paint_node(self.root, scene, transform);
+        self.paint_node(self.window_root, scene, transform);
         self.needs_paint = false;
     }
 
     fn paint_node(&mut self, id: NodeId, scene: &mut Scene, transform: Affine) {
         let rect = self.tree.node(id).rect;
-        let (theme, hovered, pressed) = (&self.theme, self.hovered, self.pressed);
-        self.tree.with_widget(id, |w, _| {
+        let (theme, hovered, pressed, focused) =
+            (&self.theme, self.hovered, self.pressed, self.focused);
+        let accepts_text = self.tree.with_widget(id, |w, _| {
             let mut cx = PaintCx {
                 scene,
                 theme,
@@ -143,42 +208,177 @@ impl Ui {
                 node: id,
                 hovered,
                 pressed,
+                focused,
             };
             w.paint(&mut cx, rect);
+            w.accepts_text()
         });
         let children = self.tree.node(id).children.clone();
         for c in children {
             self.paint_node(c, scene, transform);
         }
+        if self.focus_visible && self.focused == Some(id) && !accepts_text {
+            let ring = RoundedRect::from_rect(rect.inflate(3.0, 3.0), 10.0);
+            let color = self.theme.accent.with_alpha(0.6);
+            scene.stroke(&Stroke::new(2.5), transform, color, None, &ring);
+        }
+    }
+
+    fn widget_flag(&self, id: NodeId, f: impl Fn(&dyn Widget) -> bool) -> bool {
+        self.tree.node(id).widget.as_deref().is_some_and(f)
+    }
+
+    fn is_interactive(&self, id: NodeId) -> bool {
+        self.widget_flag(id, |w| {
+            w.tap_action().is_some() || w.wants_pointer() || w.focusable()
+        })
     }
 
     /// Nodo interactivo más profundo bajo `p`.
     fn hit_test(&self, p: Point) -> Option<NodeId> {
-        fn visit(tree: &Tree, id: NodeId, p: Point) -> Option<NodeId> {
-            let node = tree.node(id);
-            if !node.rect.contains(p) {
+        fn visit(ui: &Ui, id: NodeId, p: Point) -> Option<NodeId> {
+            let node = ui.tree.node(id);
+            if !node.fragment && !node.rect.contains(p) {
                 return None;
             }
             for &c in node.children.iter().rev() {
-                if let Some(hit) = visit(tree, c, p) {
+                if let Some(hit) = visit(ui, c, p) {
                     return Some(hit);
                 }
             }
-            let interactive = node
-                .widget
-                .as_ref()
-                .is_some_and(|w| w.tap_action().is_some());
-            interactive.then_some(id)
+            (!node.fragment && ui.is_interactive(id)).then_some(id)
         }
-        visit(&self.tree, self.root, p)
+        visit(self, self.window_root, p)
     }
 
-    pub fn pointer_move(&mut self, p: Point) {
-        self.pointer = Some(p);
-        let hovered = self.hit_test(p);
-        if hovered != self.hovered {
-            self.hovered = hovered;
-            self.needs_paint = true;
+    /// Ejecuta un handler de evento sobre el widget `id` y procesa sus efectos.
+    fn dispatch<R>(&mut self, id: NodeId, f: impl FnOnce(&mut dyn Widget, &mut EventCx) -> R) -> R {
+        let rect = self.tree.node(id).rect;
+        let mut cx = EventCx::new(rect);
+        let r = self.tree.with_widget(id, |w, _| f(w, &mut cx));
+        self.finish_event(cx);
+        r
+    }
+
+    fn finish_event(&mut self, cx: EventCx) {
+        self.needs_layout |= cx.needs_layout;
+        self.needs_paint |= cx.needs_paint;
+        if !cx.actions.is_empty() {
+            // Fuera de cualquier préstamo del árbol: los efectos solo encolan cambios.
+            batch(|| {
+                for a in cx.actions {
+                    a();
+                }
+            });
+        }
+    }
+
+    fn run_tap(&mut self, id: NodeId) {
+        let action: Option<Rc<dyn Fn()>> = self
+            .tree
+            .node(id)
+            .widget
+            .as_ref()
+            .and_then(|w| w.tap_action());
+        if let Some(action) = action {
+            batch(|| action());
+        }
+    }
+
+    /// Cambia el nodo con foco.
+    pub fn set_focus(&mut self, target: Option<NodeId>) {
+        if self.focused == target {
+            return;
+        }
+        if let Some(old) = self.focused.take()
+            && self.tree.contains(old)
+        {
+            self.dispatch(old, |w, cx| w.on_focus_changed(cx, false));
+        }
+        self.focused = target;
+        if let Some(new) = target {
+            self.dispatch(new, |w, cx| w.on_focus_changed(cx, true));
+        }
+        self.needs_paint = true;
+    }
+
+    pub fn focused(&self) -> Option<NodeId> {
+        self.focused
+    }
+
+    fn focus_order(&self) -> Vec<NodeId> {
+        fn visit(ui: &Ui, id: NodeId, out: &mut Vec<NodeId>) {
+            if ui.widget_flag(id, |w| w.focusable()) {
+                out.push(id);
+            }
+            for &c in &ui.tree.node(id).children {
+                visit(ui, c, out);
+            }
+        }
+        let mut out = Vec::new();
+        visit(self, self.window_root, &mut out);
+        out
+    }
+
+    fn move_focus(&mut self, backwards: bool) {
+        let order = self.focus_order();
+        if order.is_empty() {
+            return;
+        }
+        let pos = self
+            .focused
+            .and_then(|f| order.iter().position(|&n| n == f));
+        let next = match (pos, backwards) {
+            (None, false) => 0,
+            (None, true) => order.len() - 1,
+            (Some(i), false) => (i + 1) % order.len(),
+            (Some(i), true) => (i + order.len() - 1) % order.len(),
+        };
+        self.focus_visible = true;
+        self.set_focus(Some(order[next]));
+    }
+
+    /// Evento de puntero (posición en unidades lógicas).
+    pub fn pointer(&mut self, event: PointerEvent) {
+        self.pointer = Some(event.pos);
+        match event.kind {
+            PointerKind::Move => {
+                if let Some(c) = self.captured {
+                    self.dispatch(c, |w, cx| w.on_pointer(cx, &event));
+                }
+                let hovered = self.hit_test(event.pos);
+                if hovered != self.hovered {
+                    self.hovered = hovered;
+                    self.needs_paint = true;
+                }
+            }
+            PointerKind::Down => {
+                self.hovered = self.hit_test(event.pos);
+                self.focus_visible = false;
+                let target = self.hovered;
+                let focus = target.filter(|&t| self.widget_flag(t, |w| w.focusable()));
+                self.set_focus(focus);
+                if let Some(t) = target {
+                    if self.widget_flag(t, |w| w.wants_pointer()) {
+                        self.captured = Some(t);
+                        self.dispatch(t, |w, cx| w.on_pointer(cx, &event));
+                    }
+                    self.pressed = Some(t);
+                }
+                self.needs_paint = true;
+            }
+            PointerKind::Up => {
+                if let Some(c) = self.captured.take() {
+                    self.dispatch(c, |w, cx| w.on_pointer(cx, &event));
+                }
+                self.hovered = self.hit_test(event.pos);
+                if let Some(pressed) = self.pressed.take() {
+                    self.needs_paint = true;
+                    if self.hovered == Some(pressed) {
+                        self.run_tap(pressed);
+                    }
+                }
+            }
         }
     }
 
@@ -189,30 +389,54 @@ impl Ui {
         }
     }
 
-    pub fn pointer_down(&mut self) {
-        self.pressed = self.hovered;
-        if self.pressed.is_some() {
-            self.needs_paint = true;
+    /// Pulsación de tecla (o texto confirmado por el IME).
+    pub fn key(&mut self, event: KeyEvent) {
+        if event.key == Key::Tab {
+            self.move_focus(event.modifiers.shift);
+            return;
+        }
+        let Some(focused) = self.focused else { return };
+        let handled = self.dispatch(focused, |w, cx| w.on_key(cx, &event));
+        if handled {
+            return;
+        }
+        match event.key {
+            Key::Enter | Key::Space => self.run_tap(focused),
+            Key::Escape => self.set_focus(None),
+            _ => {}
         }
     }
 
-    pub fn pointer_up(&mut self) {
-        let Some(pressed) = self.pressed.take() else {
-            return;
-        };
-        self.needs_paint = true;
-        if self.hovered == Some(pressed) {
-            let action: Option<Rc<dyn Fn()>> = self
-                .tree
-                .node(pressed)
-                .widget
-                .as_ref()
-                .and_then(|w| w.tap_action());
-            if let Some(action) = action {
-                // Fuera de cualquier préstamo del árbol: los efectos solo encolan cambios.
-                batch(|| action());
-            }
+    /// Simula un clic completo en `p`; útil en pruebas.
+    pub fn click(&mut self, p: Point) {
+        for kind in [PointerKind::Move, PointerKind::Down, PointerKind::Up] {
+            self.pointer(PointerEvent {
+                kind,
+                pos: p,
+                modifiers: Modifiers::default(),
+            });
         }
+        self.update();
+    }
+
+    /// Escribe texto en el nodo con foco; útil en pruebas.
+    pub fn type_text(&mut self, text: &str) {
+        self.key(KeyEvent {
+            key: Key::Other,
+            text: Some(text.to_owned()),
+            modifiers: Modifiers::default(),
+        });
+        self.update();
+    }
+
+    /// Presiona una tecla sin modificadores; útil en pruebas.
+    pub fn press(&mut self, key: Key) {
+        self.key(KeyEvent {
+            key,
+            text: None,
+            modifiers: Modifiers::default(),
+        });
+        self.update();
     }
 
     /// Rectángulo (en unidades lógicas) del nodo; útil en pruebas.
@@ -220,12 +444,17 @@ impl Ui {
         self.tree.node(id).rect
     }
 
+    /// Nodo raíz del contenido (la vista pasada a [`Ui::new`]).
     pub fn root(&self) -> NodeId {
-        self.root
+        self.content_root
+    }
+
+    pub fn contains(&self, id: NodeId) -> bool {
+        self.tree.contains(id)
     }
 
     /// Acceso tipado al widget de un nodo; útil en pruebas e inspección.
-    pub fn widget<W: crate::widget::Widget>(&self, id: NodeId) -> Option<&W> {
+    pub fn widget<W: Widget>(&self, id: NodeId) -> Option<&W> {
         let w: &dyn std::any::Any = self.tree.node(id).widget.as_deref()?;
         w.downcast_ref::<W>()
     }
@@ -233,5 +462,57 @@ impl Ui {
     /// Hijos de un nodo; útil en pruebas.
     pub fn children_of(&self, id: NodeId) -> Vec<NodeId> {
         self.tree.node(id).children.clone()
+    }
+
+    /// Hijos efectivos para layout (con los fragmentos expandidos).
+    pub fn layout_children_of(&self, id: NodeId) -> Vec<NodeId> {
+        self.tree.layout_children(id)
+    }
+
+    /// Volcado legible del árbol con el rectángulo de cada nodo.
+    pub fn debug_tree(&self) -> String {
+        fn visit(ui: &Ui, id: NodeId, depth: usize, out: &mut String) {
+            use std::fmt::Write;
+            let node = ui.tree.node(id);
+            let name = node.widget.as_ref().map_or("?", |w| w.debug_name());
+            let r = node.rect;
+            let _ = writeln!(
+                out,
+                "{:indent$}{name} [{:.1}, {:.1}, {:.1}×{:.1}]",
+                "",
+                r.x0,
+                r.y0,
+                r.width(),
+                r.height(),
+                indent = depth * 2
+            );
+            for &c in &node.children {
+                visit(ui, c, depth + 1, out);
+            }
+        }
+        let mut out = String::new();
+        visit(self, self.window_root, 0, &mut out);
+        out
+    }
+
+    /// Busca, en orden de árbol, los nodos cuyo widget es de tipo `W`.
+    pub fn find_all<W: Widget>(&self) -> Vec<NodeId> {
+        fn visit<W: Widget>(ui: &Ui, id: NodeId, out: &mut Vec<NodeId>) {
+            if ui.widget::<W>(id).is_some() {
+                out.push(id);
+            }
+            for &c in &ui.tree.node(id).children {
+                visit::<W>(ui, c, out);
+            }
+        }
+        let mut out = Vec::new();
+        visit::<W>(self, self.window_root, &mut out);
+        out
+    }
+}
+
+impl Drop for Ui {
+    fn drop(&mut self) {
+        self.scope.dispose();
     }
 }

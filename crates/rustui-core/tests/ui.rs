@@ -21,10 +21,7 @@ fn button_click_runs_action() {
     let button = ui.children_of(ui.root())[1];
     let p = center(&ui, button);
     for _ in 0..3 {
-        ui.pointer_move(p);
-        ui.pointer_down();
-        ui.pointer_up();
-        ui.update();
+        ui.click(p);
     }
     assert_eq!(count.get(), 3);
     let label = ui.children_of(ui.root())[0];
@@ -82,4 +79,26 @@ fn padding_and_background_share_size() {
     let (bg, content) = (ui.rect_of(kids[0]), ui.rect_of(kids[1]));
     assert_eq!(content.size(), Size::new(120.0, 60.0));
     assert_eq!(bg, content);
+}
+
+#[test]
+fn stack_gives_minimums_first_then_extra_by_flexibility() {
+    // Un hijo de ancho flexible entre 100 y 165 junto a un Spacer: con 300 de espacio,
+    // el flexible debe recibir su máximo (165) y el Spacer el resto.
+    let mut ui = Ui::new(
+        HStack::new((
+            Rectangle().frame().min_width(100).max_width(165).height(10),
+            Spacer::new(),
+        ))
+        .spacing(0.0)
+        .frame()
+        .max_width(f64::INFINITY),
+        Theme::light(),
+    );
+    ui.set_size(Size::new(300.0, 100.0));
+    ui.update();
+    let hstack = ui.children_of(ui.root())[0];
+    let kids = ui.children_of(hstack);
+    assert_eq!(ui.rect_of(kids[0]).width(), 165.0);
+    assert_eq!(ui.rect_of(kids[1]).width(), 135.0);
 }

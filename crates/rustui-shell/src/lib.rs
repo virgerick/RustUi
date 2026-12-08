@@ -2,13 +2,16 @@
 
 use std::sync::Arc;
 
-use rustui_core::{ColorScheme, Theme, Ui, View};
+use rustui_core::{
+    ColorScheme, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, Theme, Ui, View,
+};
 use rustui_render::kurbo::{Point, Size};
 use rustui_render::{GpuRenderer, Scene};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Theme as WinitTheme, Window, WindowId};
 
 /// Configuración de una ventana.
@@ -26,6 +29,9 @@ struct WindowState {
     scene: Scene,
     /// `RUSTUI_DEBUG_EVENTS=1` imprime los eventos de ventana.
     debug_events: bool,
+    modifiers: Modifiers,
+    cursor: Point,
+    ime_allowed: bool,
 }
 
 struct Shell {
@@ -48,6 +54,36 @@ impl WindowState {
             .inner_size()
             .to_logical::<f64>(self.window.scale_factor());
         Size::new(s.width, s.height)
+    }
+
+    fn pointer(&mut self, kind: PointerKind) {
+        let event = PointerEvent {
+            kind,
+            pos: self.cursor,
+            modifiers: self.modifiers,
+        };
+        self.ui.pointer(event);
+        self.after_event();
+    }
+
+    fn key(&mut self, key: Key, text: Option<String>) {
+        let event = KeyEvent {
+            key,
+            text,
+            modifiers: self.modifiers,
+        };
+        self.ui.key(event);
+        self.after_event();
+    }
+
+    /// Tras cada evento: activa/desactiva el IME, ajusta el cursor y pide redibujo.
+    fn after_event(&mut self) {
+        let wants_ime = self.ui.wants_text_input();
+        if wants_ime != self.ime_allowed {
+            self.window.set_ime_allowed(wants_ime);
+            self.ime_allowed = wants_ime;
+        }
+        self.request_redraw_if_needed();
     }
 
     fn request_redraw_if_needed(&self) {
@@ -93,6 +129,9 @@ impl ApplicationHandler for Shell {
             ui,
             scene: Scene::new(),
             debug_events,
+            modifiers: Modifiers::default(),
+            cursor: Point::ZERO,
+            ime_allowed: false,
         };
         let logical = state.logical_size();
         state.ui.set_size(logical);
@@ -128,8 +167,8 @@ impl ApplicationHandler for Shell {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f64>(state.window.scale_factor());
-                state.ui.pointer_move(Point::new(p.x, p.y));
-                state.request_redraw_if_needed();
+                state.cursor = Point::new(p.x, p.y);
+                state.pointer(PointerKind::Move);
             }
             WindowEvent::CursorLeft { .. } => {
                 state.ui.pointer_leave();
@@ -140,12 +179,26 @@ impl ApplicationHandler for Shell {
                 button: MouseButton::Left,
                 ..
             } => {
-                match btn_state {
-                    ElementState::Pressed => state.ui.pointer_down(),
-                    ElementState::Released => state.ui.pointer_up(),
-                }
-                state.request_redraw_if_needed();
+                state.pointer(match btn_state {
+                    ElementState::Pressed => PointerKind::Down,
+                    ElementState::Released => PointerKind::Up,
+                });
             }
+            WindowEvent::ModifiersChanged(m) => {
+                let m = m.state();
+                state.modifiers = Modifiers {
+                    shift: m.contains(ModifiersState::SHIFT),
+                    ctrl: m.contains(ModifiersState::CONTROL),
+                    alt: m.contains(ModifiersState::ALT),
+                    meta: m.contains(ModifiersState::SUPER),
+                };
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                let key = translate_key(&event.logical_key);
+                let text = event.text.as_ref().map(|t| t.to_string());
+                state.key(key, text);
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => state.key(Key::Other, Some(text)),
             WindowEvent::RedrawRequested => {
                 state.ui.update();
                 let scale = state.window.scale_factor();
@@ -159,6 +212,28 @@ impl ApplicationHandler for Shell {
             }
             _ => {}
         }
+    }
+}
+
+fn translate_key(key: &WKey) -> Key {
+    match key {
+        WKey::Named(named) => match named {
+            NamedKey::Enter => Key::Enter,
+            NamedKey::Tab => Key::Tab,
+            NamedKey::Space => Key::Space,
+            NamedKey::Backspace => Key::Backspace,
+            NamedKey::Delete => Key::Delete,
+            NamedKey::Escape => Key::Escape,
+            NamedKey::ArrowLeft => Key::ArrowLeft,
+            NamedKey::ArrowRight => Key::ArrowRight,
+            NamedKey::ArrowUp => Key::ArrowUp,
+            NamedKey::ArrowDown => Key::ArrowDown,
+            NamedKey::Home => Key::Home,
+            NamedKey::End => Key::End,
+            _ => Key::Other,
+        },
+        WKey::Character(c) => Key::Character(c.to_string()),
+        _ => Key::Other,
     }
 }
 

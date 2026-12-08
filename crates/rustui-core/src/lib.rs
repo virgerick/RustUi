@@ -14,7 +14,12 @@ pub use style::{
 pub use ui::Ui;
 pub use view::{AnyView, View, ViewExt, ViewSeq};
 pub use views::button::{Button, ButtonStyle};
+pub use views::controls::{Slider, TextField, Toggle, ToggleStyle};
+pub use views::dynamic::{ForEach, dyn_view, when};
 pub use views::shape::{Capsule, Circle, Rectangle, RoundedRectangle, Shape};
 pub use views::stack::{Divider, HStack, Spacer, VStack, ZStack};
 pub use views::text::{IntoText, Text};
-pub use widget::{Axis, BuildCx, LayoutCx, NodeId, PaintCx, Proposal, Updater, Widget};
+pub use widget::{
+    Axis, BuildCx, EventCx, Key, KeyEvent, LayoutCx, Modifiers, NodeId, PaintCx, PointerEvent,
+    PointerKind, Proposal, TreeUpdater, UpdateCx, Updater, Widget,
+};

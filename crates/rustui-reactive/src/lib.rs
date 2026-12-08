@@ -4,6 +4,7 @@
 //! - [`effect`]: closure que se re-ejecuta cuando cambia cualquier señal que leyó.
 //! - [`memo`]: valor derivado y cacheado.
 //! - [`batch`]: agrupa varias escrituras en una sola propagación.
+//! - [`Scope`]: dueño de señales y efectos; al liberarlo se liberan todos (y sus sub-scopes).
 //!
 //! El runtime es por hilo (la UI vive en un solo hilo, decisión D4).
 
@@ -23,6 +24,19 @@ pub struct EffectId(usize);
 struct SignalSlot {
     value: Rc<RefCell<Box<dyn Any>>>,
     subscribers: HashSet<EffectId>,
+    disposed: bool,
+}
+
+/// Dueño de señales, efectos y sub-scopes. Las vistas dinámicas crean un scope por
+/// cada rama/elemento y lo liberan cuando la rama desaparece.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Scope(usize);
+
+#[derive(Default)]
+struct ScopeSlot {
+    signals: Vec<SignalId>,
+    effects: Vec<EffectId>,
+    children: Vec<Scope>,
 }
 
 struct EffectSlot {
@@ -34,6 +48,8 @@ struct EffectSlot {
 struct Runtime {
     signals: RefCell<Vec<SignalSlot>>,
     effects: RefCell<Vec<Option<EffectSlot>>>,
+    scopes: RefCell<Vec<Option<ScopeSlot>>>,
+    owner: Cell<Option<Scope>>,
     observer: Cell<Option<EffectId>>,
     batch_depth: Cell<usize>,
     pending: RefCell<Vec<EffectId>>,
@@ -56,6 +72,9 @@ impl Runtime {
     }
 
     fn notify(&self, id: SignalId) {
+        if self.signals.borrow()[id.0].disposed {
+            return;
+        }
         let subs: Vec<EffectId> = self.signals.borrow()[id.0]
             .subscribers
             .iter()
@@ -120,6 +139,98 @@ pub struct Signal<T> {
     _ty: PhantomData<fn() -> T>,
 }
 
+fn register_signal(id: SignalId) {
+    RT.with(|rt| {
+        if let Some(owner) = rt.owner.get()
+            && let Some(Some(scope)) = rt.scopes.borrow_mut().get_mut(owner.0)
+        {
+            scope.signals.push(id);
+        }
+    });
+}
+
+fn register_effect(id: EffectId) {
+    RT.with(|rt| {
+        if let Some(owner) = rt.owner.get()
+            && let Some(Some(scope)) = rt.scopes.borrow_mut().get_mut(owner.0)
+        {
+            scope.effects.push(id);
+        }
+    });
+}
+
+impl Scope {
+    /// Crea un scope hijo del scope actual (o raíz si no hay ninguno activo).
+    pub fn new() -> Self {
+        Self::new_in(current_scope())
+    }
+
+    /// Crea un scope hijo de `parent` (`None` = raíz).
+    pub fn new_in(parent: Option<Scope>) -> Self {
+        RT.with(|rt| {
+            let mut scopes = rt.scopes.borrow_mut();
+            scopes.push(Some(ScopeSlot::default()));
+            let id = Scope(scopes.len() - 1);
+            if let Some(p) = parent
+                && let Some(Some(slot)) = scopes.get_mut(p.0)
+            {
+                slot.children.push(id);
+            }
+            id
+        })
+    }
+
+    /// Ejecuta `f` con este scope como dueño de lo que se cree adentro.
+    pub fn run<R>(self, f: impl FnOnce() -> R) -> R {
+        let prev = RT.with(|rt| rt.owner.replace(Some(self)));
+        let r = f();
+        RT.with(|rt| rt.owner.set(prev));
+        r
+    }
+
+    /// Libera el scope, sus sub-scopes, efectos y señales.
+    pub fn dispose(self) {
+        let slot = RT.with(|rt| {
+            rt.scopes
+                .borrow_mut()
+                .get_mut(self.0)
+                .and_then(Option::take)
+        });
+        let Some(slot) = slot else { return };
+        for child in slot.children {
+            child.dispose();
+        }
+        for e in slot.effects {
+            dispose_effect(e);
+        }
+        RT.with(|rt| {
+            let mut signals = rt.signals.borrow_mut();
+            for s in slot.signals {
+                let sig = &mut signals[s.0];
+                sig.disposed = true;
+                sig.subscribers.clear();
+                sig.value = Rc::new(RefCell::new(Box::new(())));
+            }
+        });
+    }
+
+    /// `true` si el scope sigue vivo.
+    pub fn is_alive(self) -> bool {
+        RT.with(|rt| matches!(rt.scopes.borrow().get(self.0), Some(Some(_))))
+    }
+}
+
+impl Default for Scope {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Scope activo en este momento, si lo hay.
+pub fn current_scope() -> Option<Scope> {
+    RT.with(|rt| rt.owner.get())
+}
+
 impl<T> Clone for Signal<T> {
     fn clone(&self) -> Self {
         *self
@@ -135,22 +246,38 @@ impl<T> std::fmt::Debug for Signal<T> {
 
 /// Crea una señal con un valor inicial (equivalente a `@State` de SwiftUI).
 pub fn state<T: 'static>(value: T) -> Signal<T> {
-    RT.with(|rt| {
+    let id = RT.with(|rt| {
         let mut signals = rt.signals.borrow_mut();
         signals.push(SignalSlot {
             value: Rc::new(RefCell::new(Box::new(value))),
             subscribers: HashSet::new(),
+            disposed: false,
         });
-        Signal {
-            id: SignalId(signals.len() - 1),
-            _ty: PhantomData,
-        }
-    })
+        SignalId(signals.len() - 1)
+    });
+    register_signal(id);
+    Signal {
+        id,
+        _ty: PhantomData,
+    }
 }
 
 impl<T: 'static> Signal<T> {
     fn cell(&self) -> Rc<RefCell<Box<dyn Any>>> {
-        RT.with(|rt| rt.signals.borrow()[self.id.0].value.clone())
+        RT.with(|rt| {
+            let signals = rt.signals.borrow();
+            let slot = &signals[self.id.0];
+            assert!(
+                !slot.disposed,
+                "se usó una señal cuyo scope ya fue liberado (la vista que la creó desapareció)"
+            );
+            slot.value.clone()
+        })
+    }
+
+    /// `true` si la señal sigue viva (su scope no fue liberado).
+    pub fn is_alive(&self) -> bool {
+        RT.with(|rt| !rt.signals.borrow()[self.id.0].disposed)
     }
 
     /// Lee el valor por referencia y registra la dependencia.
@@ -209,6 +336,7 @@ pub fn effect(f: impl FnMut() + 'static) -> EffectId {
         }));
         EffectId(effects.len() - 1)
     });
+    register_effect(id);
     RT.with(|rt| rt.run_effect(id));
     id
 }
@@ -280,6 +408,60 @@ pub fn batch<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// Referencia de lectura/escritura a un valor que vive en otro lado
+/// (equivalente a `@Binding` de SwiftUI). Los controles editables la reciben.
+pub struct Binding<T> {
+    get: Rc<dyn Fn() -> T>,
+    set: Rc<dyn Fn(T)>,
+}
+
+impl<T> Clone for Binding<T> {
+    fn clone(&self) -> Self {
+        Self {
+            get: self.get.clone(),
+            set: self.set.clone(),
+        }
+    }
+}
+
+impl<T: 'static> Binding<T> {
+    /// Binding a partir de funciones de lectura y escritura.
+    pub fn new(get: impl Fn() -> T + 'static, set: impl Fn(T) + 'static) -> Self {
+        Self {
+            get: Rc::new(get),
+            set: Rc::new(set),
+        }
+    }
+
+    /// Lee el valor (registra dependencia si la lectura usa señales).
+    pub fn get(&self) -> T {
+        (self.get)()
+    }
+
+    pub fn set(&self, value: T) {
+        (self.set)(value)
+    }
+
+    /// Binding derivado: proyecta un campo de una señal, p. ej.
+    /// `Binding::map(todo, |t| t.done, |t, v| t.done = v)`.
+    pub fn map<S: Clone + 'static>(
+        source: Signal<S>,
+        get: impl Fn(&S) -> T + 'static,
+        set: impl Fn(&mut S, T) + 'static,
+    ) -> Self {
+        Self::new(
+            move || source.with(&get),
+            move |v| source.update(|s| set(s, v)),
+        )
+    }
+}
+
+impl<T: Clone + 'static> From<Signal<T>> for Binding<T> {
+    fn from(signal: Signal<T>) -> Self {
+        Self::new(move || signal.get(), move |v| signal.set(v))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,6 +528,29 @@ mod tests {
         assert_eq!(runs.get(), 1);
         n.set(6);
         assert_eq!(runs.get(), 2);
+    }
+
+    #[test]
+    fn scope_disposes_children() {
+        let n = state(0);
+        let runs = Rc::new(Cell::new(0));
+        let outer = Scope::new_in(None);
+        let (inner_sig, r) = (Cell::new(None), runs.clone());
+        outer.run(|| {
+            effect(move || {
+                let _ = n.get();
+                r.set(r.get() + 1);
+            });
+            let inner = Scope::new();
+            inner.run(|| inner_sig.set(Some(state(5))));
+        });
+        let inner_sig = inner_sig.get().unwrap();
+        assert!(inner_sig.is_alive());
+        outer.dispose();
+        n.set(1);
+        assert_eq!(runs.get(), 1);
+        assert!(!inner_sig.is_alive());
+        assert!(!outer.is_alive());
     }
 
     #[test]

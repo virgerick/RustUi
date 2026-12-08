@@ -111,27 +111,31 @@ impl StackWidget {
                 }
             }
             Some(available) => {
-                // Flexibilidad = tamaño máximo - tamaño mínimo en el eje principal.
+                // Cada hijo recibe primero su tamaño mínimo; el espacio sobrante se reparte
+                // empezando por los menos flexibles (flexibilidad = máximo - mínimo), de modo
+                // que los más flexibles (p. ej. `Spacer`) se quedan con lo que sobra.
+                let mut mins = vec![0.0; n];
                 let mut order: Vec<(usize, f64)> = (0..n)
                     .map(|i| {
                         let min = cx.measure_child(i, proposal.with(axis, Some(0.0)));
                         let max = cx.measure_child(i, proposal.with(axis, Some(f64::INFINITY)));
+                        mins[i] = axis.of(min);
                         (i, axis.of(max) - axis.of(min))
                     })
                     .collect();
                 order.sort_by(|a, b| a.1.total_cmp(&b.1));
 
-                let mut remaining = (available - spacing_total).max(0.0);
+                let mut extra = (available - spacing_total - mins.iter().sum::<f64>()).max(0.0);
                 let mut left = n as f64;
                 for (i, _) in order {
-                    let offer = (remaining / left).max(0.0);
+                    let offer = mins[i] + extra / left;
                     let s = cx.measure_child(
                         i,
                         Proposal::new(None, None)
                             .with(axis, Some(offer))
                             .with(axis.cross(), cross),
                     );
-                    remaining = (remaining - axis.of(s)).max(0.0);
+                    extra = (extra - (axis.of(s) - mins[i]).max(0.0)).max(0.0);
                     left -= 1.0;
                     self.sizes[i] = s;
                 }

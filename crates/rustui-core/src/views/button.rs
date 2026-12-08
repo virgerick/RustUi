@@ -147,4 +147,8 @@ impl Widget for ButtonWidget {
     fn tap_action(&self) -> Option<Rc<dyn Fn()>> {
         Some(self.action.clone())
     }
+
+    fn focusable(&self) -> bool {
+        true
+    }
 }
