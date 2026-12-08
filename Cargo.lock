@@ -2354,8 +2354,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustui-macros"
+version = "0.0.1"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "rustui-reactive"
 version = "0.0.1"
+dependencies = [
+ "rustui-macros",
+]
 
 [[package]]
 name = "rustui-render"

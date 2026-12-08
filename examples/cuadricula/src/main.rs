@@ -9,19 +9,36 @@ fn main() {
         .run();
 }
 
+/// Datos del formulario: `#[derive(Observable)]` da una señal por campo.
+#[derive(Clone, Observable)]
+struct Formulario {
+    nombre: String,
+    correo: String,
+    avisos: bool,
+}
+
 fn raiz() -> impl View {
-    let nombre = state(String::from("Ana"));
-    let correo = state(String::new());
-    let avisos = state(true);
+    let form = Formulario {
+        nombre: "Ana".into(),
+        correo: String::new(),
+        avisos: true,
+    }
+    .observe();
     VStack::new((
         Grid::new((
-            GridRow::new((Text::new("Nombre"), TextField::new("Tu nombre", nombre))),
+            GridRow::new((
+                Text::new("Nombre"),
+                TextField::new("Tu nombre", form.nombre),
+            )),
             GridRow::new((
                 Text::new("Correo electrónico"),
-                TextField::new("nombre@ejemplo.com", correo),
+                TextField::new("nombre@ejemplo.com", form.correo),
             )),
             Divider,
-            GridRow::new((Text::new("Avisos"), Toggle::new("Recibir avisos", avisos))),
+            GridRow::new((
+                Text::new("Avisos"),
+                Toggle::new("Recibir avisos", form.avisos),
+            )),
         ))
         .alignment(Alignment::LEADING)
         .vertical_spacing(10.0),

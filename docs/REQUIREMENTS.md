@@ -1,7 +1,7 @@
 # RustUi — Documento de Requerimientos
 
 > Framework de interfaz gráfica para Rust con un modelo de desarrollo **declarativo**, inspirado en SwiftUI.
-> Estado: **v0.7** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
+> Estado: **v0.8** — 2026-12-08 · Decisiones D1–D4 aceptadas · Fase 0 y MVP de la fase 1 implementados · Fase 2 en curso
 
 ---
 
@@ -403,6 +403,18 @@ Pendiente de cuadrículas:
 - `LazyHGrid`.
 - Celdas que abarcan varias columnas (`grid_cell_columns`) y alineación por columna.
 - `TextField` no se estira en columnas flexibles (su ancho máximo es fijo).
+
+### Fase 2, cuarta parte (`#[derive(Observable)]`)
+
+- **RF-S05**: `#[derive(Observable)]` en un struct genera `<Nombre>Model`, un struct `Copy` con una `Signal` por campo (mismo nombre y visibilidad).
+  - `valor.observe()` crea el modelo; `modelo.get()` / `get_untracked()` / `set(valor)` operan sobre todo el valor, y `set` cambia todos los campos en un solo `batch`.
+  - Cada campo es una señal independiente: un efecto que lee `nombre` no se re-ejecuta al cambiar `edad`. Los campos se pasan directo a controles (`TextField::new("…", form.nombre)`).
+  - `#[observable(nested)]` usa el modelo de otro tipo `Observable`; `#[observable(model = "Nombre")]` cambia el nombre del modelo. Admite genéricos.
+  - Traits `Observable` y `ObservableModel` en `rustui-reactive`. El derive vive en el crate nuevo `rustui-macros` (syn, quote, proc-macro-crate) y funciona tanto con `rustui` como con `rustui-reactive` directo.
+- **Errores claros**: enums, structs sin nombres de campo y atributos mal puestos dan error de compilación con mensaje en español; hay un doctest `compile_fail`.
+- **Ejemplo**: el formulario de `cuadricula` usa un modelo `Observable`.
+
+Pendiente: campos ignorados (`#[observable(skip)]`) y colecciones observables por elemento.
 
 ## 9. Criterios de aceptación del MVP
 - [ ] El ejemplo de la sección 1 compila y corre sin cambios en Windows, macOS y Linux.

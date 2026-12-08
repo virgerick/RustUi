@@ -5,8 +5,15 @@
 //! - [`memo`]: valor derivado y cacheado.
 //! - [`batch`]: agrupa varias escrituras en una sola propagación.
 //! - [`Scope`]: dueño de señales y efectos; al liberarlo se liberan todos (y sus sub-scopes).
+//! - [`Observable`] (derive): convierte un struct en un modelo con una señal por campo.
 //!
 //! El runtime es por hilo (la UI vive en un solo hilo, decisión D4).
+
+// Permite que el código generado por `#[derive(Observable)]` use `::rustui_reactive`
+// también dentro de este crate.
+extern crate self as rustui_reactive;
+
+pub use rustui_macros::Observable;
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -239,6 +246,48 @@ pub fn on_cleanup(f: impl FnOnce() + 'static) {
             scope.cleanups.push(Box::new(f));
         }
     });
+}
+
+/// Tipo que puede convertirse en un modelo observable. Se implementa con
+/// `#[derive(Observable)]`.
+///
+/// ```
+/// use rustui_reactive::Observable;
+///
+/// #[derive(Clone, Observable)]
+/// struct Perfil { nombre: String, edad: u32 }
+///
+/// let p = Perfil { nombre: "Ana".into(), edad: 30 }.observe();
+/// p.edad.set(31);
+/// assert_eq!(p.get().edad, 31);
+/// ```
+///
+/// Solo structs con campos con nombre:
+///
+/// ```compile_fail
+/// #[derive(rustui_reactive::Observable)]
+/// enum Estado { Listo }
+/// ```
+pub trait Observable: Sized + 'static {
+    /// Modelo generado: un struct `Copy` con una señal por campo.
+    type Model: ObservableModel<Value = Self>;
+
+    /// Crea el modelo (señales nuevas en el scope actual) con este valor inicial.
+    fn observe(self) -> Self::Model;
+}
+
+/// Modelo observable generado por `#[derive(Observable)]`.
+pub trait ObservableModel: Copy + 'static {
+    type Value;
+
+    /// Copia del valor completo (registra dependencia de todos los campos).
+    fn get(&self) -> Self::Value;
+
+    /// Copia del valor completo sin registrar dependencias.
+    fn get_untracked(&self) -> Self::Value;
+
+    /// Reemplaza todos los campos en un solo `batch`.
+    fn set(&self, value: Self::Value);
 }
 
 /// Scope activo en este momento, si lo hay.

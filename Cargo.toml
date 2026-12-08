@@ -9,6 +9,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/heriberto/RustUi"
 
 [workspace.dependencies]
+rustui-macros = { path = "crates/rustui-macros" }
 rustui-reactive = { path = "crates/rustui-reactive" }
 rustui-render = { path = "crates/rustui-render" }
 rustui-core = { path = "crates/rustui-core" }

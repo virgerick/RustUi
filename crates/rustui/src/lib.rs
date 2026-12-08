@@ -84,6 +84,7 @@ pub mod prelude {
         with_animation,
     };
     pub use rustui_reactive::{
-        Binding, Memo, Signal, batch, effect, memo, on_cleanup, state, untrack,
+        Binding, Memo, Observable, ObservableModel, Signal, batch, effect, memo, on_cleanup, state,
+        untrack,
     };
 }
